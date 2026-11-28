@@ -30,7 +30,11 @@ class RegisteredAgentTool:
         return self.execute(payload)
 
 
-def build_agent_tool_registry(ctx: BusinessContext, rag: RagService) -> dict[str, RegisteredAgentTool]:
+def build_agent_tool_registry(
+    ctx: BusinessContext,
+    rag: RagService,
+    allowed_sources: list[tuple[str, str]] | None = None,
+) -> dict[str, RegisteredAgentTool]:
     search = RegisteredAgentTool(
         name="search_business_knowledge",
         description="Search only the verified business's indexed knowledge for relevant excerpts.",
@@ -40,6 +44,7 @@ def build_agent_tool_registry(ctx: BusinessContext, rag: RagService) -> dict[str
             ctx.business_id,
             payload.question,
             payload.top_k,
+            allowed_sources,
         ),
     )
     return {search.name: search}

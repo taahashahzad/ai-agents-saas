@@ -5,6 +5,7 @@ Phase 2 added memberships, invitations and RBAC. **Phase 3 adds the Business Kno
 (document upload to **Cloudflare R2**, text extraction, structured knowledge entries). Phase 4 adds
 business-scoped OpenAI embeddings, Qdrant retrieval, indexing status/actions, and an authenticated RAG query.
 Phase 5 adds business-scoped agent configuration, a LangGraph runtime, and persistent playground conversations.
+Phase 6 adds website deployments, a public iframe chat widget, and short-lived visitor sessions.
 
 ## Architecture
 
@@ -27,7 +28,7 @@ backend/
       auth.py                get_current_user, get_invitee, require_platform_admin
       business.py            get_business_membership, require_permission, require_business_role
       db.py  settings.py  storage.py
-    api/routes/              health, users, businesses, members, invitations, documents, knowledge, rag, agents, conversations
+    api/routes/              health, users, businesses, members, invitations, documents, knowledge, rag, agents, conversations, website_deployments, public_widget
     services/                business, membership, invitation, user services plus:
                              document_service      upload/list/get/download/delete/retry
                              document_processing   pipeline: Storage -> text -> Storage -> status
@@ -39,6 +40,8 @@ backend/
                              agent_service         business-scoped agent configuration and lifecycle
                              agent_orchestrator    simple LangGraph validate/retrieve/answer flow
                              conversation_service  bounded conversation history and message persistence
+                             website_deployment_service deployment lifecycle and public lookup
+                             public_widget_service visitor sessions, origin checks, and rate limits
                              guards                archived-business check
     schemas/                 Pydantic models: user, business, member, invitation, document, knowledge
   scripts/
@@ -240,15 +243,25 @@ businesses/{business_id}/documents/{document_id}
 businesses/{business_id}/knowledge_entries/{entry_id}
     entry_id, business_id, title, category, content, created_by, created_at, updated_at
 businesses/{business_id}/agents/{agent_id}
-    agent_id, business_id, name, instructions, personality, greeting, language, model, status, ...
+    agent_id, business_id, name, instructions, personality, greeting, language, model,
+    knowledge_scope, knowledge_sources, status, ...
 businesses/{business_id}/conversations/{conversation_id}
     conversation_id, business_id, agent_id, status, created_at, updated_at, last_message_preview
 businesses/{business_id}/conversations/{conversation_id}/messages/{message_id}
     message_id, conversation_id, role, content, sources, created_at
+website_deployments/{deployment_id}
+    deployment_id, business_id, agent_id, status, allowed_domains, widget_title, welcome_message, ...
+website_chat_sessions/{sha256(session_token)}
+    deployment_id, business_id, agent_id, conversation_id, site_origin, created_at, expires_at
+website_widget_rate_limits/{windowed_hash}
+    count, expires_at
 ```
 Collections are created automatically on first write. `firestore.rules` stays deny-all (the backend uses the Admin SDK).
 Agent and conversation records are business-scoped. Conversation history is bounded when sent to the model;
-only the fixed, permission-checked business-knowledge search tool is available to agents.
+agents can search the whole business Knowledge Base or a server-validated list of document and knowledge-entry
+sources. Only the fixed, permission-checked business-knowledge search tool is available to agents.
+Website deployments and visitor sessions contain only server-resolved business/agent associations; visitor sessions
+expire after 30 minutes. Website conversations use the existing conversations collection with `channel=website`.
 
 ### Required Firestore indexes
 
@@ -258,6 +271,7 @@ only the fixed, permission-checked business-knowledge search tool is available t
 | `knowledge_entries` | `category` ASC, `created_at` DESC | list entries filtered by category |
 
 Both are in `firestore.indexes.json`: `firebase deploy --only firestore:indexes`, then wait until they show **Enabled**.
+The same deployment config enables Firestore TTL cleanup on `expires_at` for website sessions and rate-limit windows.
 
 ### New dependencies and environment variables
 
@@ -280,6 +294,7 @@ Both are in `firestore.indexes.json`: `firebase deploy --only firestore:indexes`
 | `QDRANT_COLLECTION` | `business_knowledge` | Shared vector collection |
 | `RAG_CHUNK_SIZE` / `RAG_CHUNK_OVERLAP` | `1000` / `150` | Text chunking parameters |
 | `RAG_TOP_K` / `RAG_MIN_SCORE` | `5` / `0.2` | Retrieval count (1-20) and similarity cutoff |
+| `WIDGET_RATE_LIMIT_SECRET` | (none) | Required for public widget endpoints; random server-only secret, minimum 32 characters |
 
 ### API summary
 
@@ -307,11 +322,61 @@ Full request/response details and examples: **`docs/FRONTEND_API_CONTRACT.md`**.
 | GET | `/businesses/{id}/agents/{agent_id}` | 200 Agent | owner, admin |
 | PATCH | `/businesses/{id}/agents/{agent_id}` | 200 Agent | owner, admin |
 | PATCH | `/businesses/{id}/agents/{agent_id}/status` | 200 Agent | owner, admin |
-| DELETE | `/businesses/{id}/agents/{agent_id}` | 204, deletes attached conversations/messages | owner, admin |
+| DELETE | `/businesses/{id}/agents/{agent_id}` | 204, deletes conversations/messages and linked website deployments | owner, admin |
 | POST | `/businesses/{id}/agents/{agent_id}/chat` | 200 Chat turn and sources | owner, admin |
 | GET | `/businesses/{id}/agents/{agent_id}/conversations` | 200 Conversation[] | owner, admin |
 | GET | `/businesses/{id}/conversations/{conversation_id}` | 200 Conversation and messages | owner, admin |
 | DELETE | `/businesses/{id}/conversations/{conversation_id}` | 204 | owner, admin |
+| POST | `/businesses/{id}/website-deployments` | 201 Deployment | owner, admin |
+| GET | `/businesses/{id}/website-deployments` | 200 Deployments | owner, admin |
+| GET | `/businesses/{id}/website-deployments/{deployment_id}` | 200 Deployment | owner, admin |
+| PATCH | `/businesses/{id}/website-deployments/{deployment_id}` | 200 Deployment | owner, admin |
+| PATCH | `/businesses/{id}/website-deployments/{deployment_id}/status` | 200 Deployment | owner, admin |
+| DELETE | `/businesses/{id}/website-deployments/{deployment_id}` | 204 | owner, admin |
+| POST | `/public/widget/{deployment_id}/sessions` | 200 scoped session/config | public, allowed site origin |
+| POST | `/public/widget/chat` | 200 answer and safe source excerpts | public, valid scoped session |
+
+### Website chatbot installation
+
+The authenticated dashboard’s **Website Chatbot** page creates a deployment linked to an active agent and displays
+the exact installation snippet for the current SaaS frontend origin:
+
+```html
+<script src="https://YOUR_SAAS_DOMAIN/widget.js" data-deployment-id="PUBLIC_DEPLOYMENT_ID" async></script>
+```
+
+The dashboard supplies the real host and deployment ID; do not copy this illustrative placeholder. Paste the code
+before `</body>` in WordPress, Shopify, Wix, a React/Next.js layout, or a custom HTML page. The loader opens a
+SaaS-hosted iframe at `/widget`; `frontend/public/widget.js` is included in the frontend production build.
+Configure the existing `VITE_API_BASE_URL` and backend `CORS_ORIGINS` for the deployed SaaS frontend as usual.
+
+The public routes do not use Firebase authentication. Initialization checks the exact allowed HTTPS host supplied by the
+iframe’s browser referrer and returns only public appearance settings plus a random 30-minute session token. The
+server stores only a SHA-256 hash of that token. Messages carry no business or agent ID; the server resolves those
+from the session and deployment, rechecks business/deployment/agent status, and invokes the existing agent runtime.
+Origin/referrer checks are an embedding restriction, not client authentication. The backend also applies transactional
+Firestore fixed-window limits (20 initializations per deployment/IP/minute, 20 messages per session/minute, and 60
+messages per IP/minute; a further 120-request/IP/minute guard applies to public endpoints). IP-derived limiter keys
+are HMACed with `WIDGET_RATE_LIMIT_SECRET` before storage. Set a random secret of at least 32 characters on every
+backend instance. Configure the app server to trust only your actual reverse proxies so client IP rate limiting is useful.
+
+The public chat reuses the business-filtered Qdrant retrieval and existing fixed read-only tool. Deleting an agent
+also deletes its linked website deployments, immediately revoking their visitor sessions. Public responses
+omit internal business, agent, and vector identifiers. Firebase, OpenAI, Qdrant, and R2 credentials are never sent
+to the browser. Deleting or deactivating a deployment immediately prevents its existing sessions from continuing.
+
+#### Manual website-chat test
+
+1. Deploy Firestore indexes/TTL policies with `firebase deploy --only firestore:indexes`.
+2. Set `WIDGET_RATE_LIMIT_SECRET` to a random secret of at least 32 characters on the backend, configure the
+   existing OpenAI/Qdrant settings, and restart the API. Confirm the deployed frontend origin is in `CORS_ORIGINS`
+   and `VITE_API_BASE_URL` points to the API.
+3. In the dashboard, create/activate an agent and ensure its business knowledge is indexed.
+4. Open **Website Chatbot**, create a deployment, select that agent, add the website's HTTPS host (no scheme or
+   path), configure appearance, and copy the generated snippet.
+5. Add the snippet before `</body>` on a page using that HTTPS host. Open the chat and send a message; then return
+   to **AI Agents** and check the agent's conversation history for the `Website` label and sources.
+6. Confirm an unlisted host is denied, and deactivate the deployment to confirm new sessions and existing chats stop. Deleting or deactivating a deployment immediately prevents its existing sessions from continuing.
 
 ### Phase 3/4 errors
 

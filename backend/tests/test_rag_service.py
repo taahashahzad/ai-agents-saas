@@ -41,9 +41,14 @@ class FakeQdrant:
 
     @staticmethod
     def _matches(point, query_filter):
-        return all(
+        required = all(
             point.payload.get(condition.key) == condition.match.value
             for condition in query_filter.must
+        )
+        alternatives = query_filter.should
+        return required and (
+            not alternatives
+            or any(FakeQdrant._matches(point, condition) for condition in alternatives)
         )
 
     def scroll(self, *, scroll_filter, offset=None, limit, **_):
@@ -139,6 +144,45 @@ def test_query_filters_at_vector_search_and_returns_only_requested_business_sour
     assert len(result.sources) == 1
     assert result.sources[0].business_id == "business-a"
     assert "9 AM" in result.sources[0].excerpt
+
+
+def test_retrieval_scope_matches_source_type_and_id_within_business():
+    service, _ = make_service()
+    service.index_source(
+        business_id="business-a",
+        source_id="shared-id",
+        source_type="document",
+        text="Document-only fact.",
+        name="Document",
+        document_id="shared-id",
+    )
+    service.index_source(
+        business_id="business-a",
+        source_id="shared-id",
+        source_type="knowledge",
+        text="Knowledge-only fact.",
+        name="Knowledge",
+        knowledge_entry_id="shared-id",
+    )
+    service.index_source(
+        business_id="business-a",
+        source_id="other-id",
+        source_type="knowledge",
+        text="Unselected fact.",
+        name="Other",
+        knowledge_entry_id="other-id",
+    )
+
+    sources = service.retrieve_sources(
+        "business-a",
+        "What facts are available?",
+        allowed_sources=[("knowledge", "shared-id")],
+    )
+
+    assert sources
+    assert {(source.source_type, source.knowledge_entry_id) for source in sources} == {
+        ("knowledge", "shared-id")
+    }
 
 
 def test_query_with_no_matches_returns_grounded_fallback_without_calling_chat():

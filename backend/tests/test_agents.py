@@ -10,9 +10,11 @@ class FakeRag:
         self.settings = SimpleNamespace(rag_top_k=5)
         self.generated = []
         self.searched_businesses = []
+        self.searched_sources = []
 
-    def retrieve_sources(self, business_id, question, top_k):
+    def retrieve_sources(self, business_id, question, top_k, allowed_sources=None):
         self.searched_businesses.append(business_id)
+        self.searched_sources.append(allowed_sources)
         return [
             RagSource(
                 source_type="knowledge",
@@ -66,6 +68,8 @@ def test_agent_crud_and_configuration_are_business_scoped(client, make_business)
     assert agent["business_id"] == business_id
     assert agent["model"] == "gpt-4o-mini"
     assert agent["created_by"] == "alice-uid"
+    assert agent["knowledge_scope"] == "all"
+    assert agent["knowledge_sources"] == []
 
     listed = client.get(
         f"/api/v1/businesses/{business_id}/agents",
@@ -96,6 +100,103 @@ def test_agent_crud_and_configuration_are_business_scoped(client, make_business)
         headers=bearer("alice"),
     )
     assert unsupported_model.status_code == 422
+
+
+def test_selected_agent_scope_is_validated_and_passed_to_retrieval(client, make_business, fake_db):
+    business = make_business()
+    business_id = business["id"]
+    fake_db.docs[f"businesses/{business_id}/knowledge_entries/hours"] = {
+        "entry_id": "hours",
+        "business_id": business_id,
+        "title": "Opening hours",
+    }
+    rag = FakeRag()
+    client.app.dependency_overrides[get_rag_service] = lambda: rag
+    agent_response = create_agent(
+        client,
+        business_id,
+        knowledge_scope="selected",
+        knowledge_sources=[{"source_type": "knowledge", "source_id": "hours"}],
+    )
+    assert agent_response.status_code == 201, agent_response.text
+    agent = agent_response.json()
+    assert agent["knowledge_scope"] == "selected"
+    assert agent["knowledge_sources"] == [
+        {"source_type": "knowledge", "source_id": "hours"}
+    ]
+
+    whole_base = client.patch(
+        f"/api/v1/businesses/{business_id}/agents/{agent['agent_id']}",
+        json={"knowledge_scope": "all"},
+        headers=bearer("alice"),
+    )
+    assert whole_base.status_code == 200, whole_base.text
+    assert whole_base.json()["knowledge_scope"] == "all"
+    restricted_again = client.patch(
+        f"/api/v1/businesses/{business_id}/agents/{agent['agent_id']}",
+        json={
+            "knowledge_scope": "selected",
+            "knowledge_sources": [{"source_type": "knowledge", "source_id": "hours"}],
+        },
+        headers=bearer("alice"),
+    )
+    assert restricted_again.status_code == 200, restricted_again.text
+
+    response = client.post(
+        f"/api/v1/businesses/{business_id}/agents/{agent['agent_id']}/chat",
+        json={"message": "What are your hours?"},
+        headers=bearer("alice"),
+    )
+    assert response.status_code == 200, response.text
+    assert rag.searched_sources == [[("knowledge", "hours")]]
+
+
+def test_selected_agent_scope_rejects_empty_or_other_business_sources(client, make_business, fake_db):
+    business_a = make_business()
+    business_b = make_business(user="bob", name="Bob's Business")
+    fake_db.docs[f"businesses/{business_b['id']}/knowledge_entries/foreign-entry"] = {
+        "entry_id": "foreign-entry",
+        "business_id": business_b["id"],
+        "title": "Private information",
+    }
+
+    empty = create_agent(
+        client,
+        business_a["id"],
+        knowledge_scope="selected",
+        knowledge_sources=[],
+    )
+    foreign = create_agent(
+        client,
+        business_a["id"],
+        knowledge_scope="selected",
+        knowledge_sources=[{"source_type": "knowledge", "source_id": "foreign-entry"}],
+    )
+    malformed = create_agent(
+        client,
+        business_a["id"],
+        knowledge_scope="selected",
+        knowledge_sources=[{"source_type": "knowledge", "source_id": "invalid/path"}],
+    )
+
+    assert empty.status_code == 422
+    assert foreign.status_code == 422
+    assert foreign.json()["error"]["code"] == "invalid_agent_knowledge_source"
+    assert malformed.status_code == 422
+    assert malformed.json()["error"]["code"] == "invalid_agent_knowledge_source"
+
+
+def test_agent_can_only_switch_to_selected_scope_with_existing_sources(client, make_business):
+    business = make_business()
+    agent = create_agent(client, business["id"]).json()
+    response = client.patch(
+        f"/api/v1/businesses/{business['id']}/agents/{agent['agent_id']}",
+        json={"knowledge_scope": "selected"},
+        headers=bearer("alice"),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "agent_knowledge_sources_required"
 
 
 def test_agent_chat_persists_bounded_history_and_sources(client, make_business):

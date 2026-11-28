@@ -38,6 +38,8 @@ class ConversationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     last_message_preview: str = ""
+    channel: str = "dashboard"
+    deployment_id: str | None = None
 
 
 class ConversationDetailOut(BaseModel):

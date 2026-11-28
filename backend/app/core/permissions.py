@@ -25,7 +25,6 @@ class Permission(str, Enum):
     KNOWLEDGE_VIEW = "knowledge:view"      # read structured knowledge entries
     KNOWLEDGE_MANAGE = "knowledge:manage"  # create / edit / delete structured knowledge entries
     AGENTS_MANAGE = "agents:manage"
-    INTEGRATIONS_MANAGE = "integrations:manage"
     BILLING_MANAGE = "billing:manage"
 
 
@@ -37,7 +36,7 @@ ROLE_PERMISSIONS: dict[BusinessRole, frozenset[Permission]] = {
         P.MEMBERS_VIEW, P.MEMBERS_REMOVE,
         P.INVITATIONS_VIEW, P.INVITATIONS_CREATE,
         P.DOCUMENTS_VIEW, P.DOCUMENTS_MANAGE, P.KNOWLEDGE_VIEW, P.KNOWLEDGE_MANAGE,
-        P.AGENTS_MANAGE, P.INTEGRATIONS_MANAGE,
+        P.AGENTS_MANAGE,
     }),
     BusinessRole.member: frozenset({P.BUSINESS_VIEW, P.DOCUMENTS_VIEW, P.KNOWLEDGE_VIEW}),
 }

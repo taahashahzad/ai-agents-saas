@@ -5,7 +5,7 @@ import json
 from langgraph.graph import END, START, StateGraph
 
 from app.core.errors import ConflictError, UnprocessableEntityError
-from app.schemas.agent import AgentOut, AgentStatus
+from app.schemas.agent import AgentKnowledgeScope, AgentOut, AgentStatus
 from app.schemas.rag import RagQueryOut, RagSource
 from app.services import agent_service
 from app.services.agent_tools import build_agent_tool_registry
@@ -55,8 +55,6 @@ def run_agent(
     rag: RagService,
 ) -> RagQueryOut:
     require_active_business(ctx)
-    tools = build_agent_tool_registry(ctx, rag)
-
     def validate_agent(state: AgentGraphState) -> dict:
         agent = agent_service.get_agent(db, ctx, state["agent_id"])
         if agent.status != AgentStatus.active:
@@ -64,6 +62,13 @@ def run_agent(
         return {"agent": agent}
 
     def retrieve_knowledge(state: AgentGraphState) -> dict:
+        agent = state["agent"]
+        allowed_sources = (
+            [(source.source_type, source.source_id) for source in agent.knowledge_sources]
+            if agent.knowledge_scope == AgentKnowledgeScope.selected
+            else None
+        )
+        tools = build_agent_tool_registry(ctx, rag, allowed_sources)
         sources = tools["search_business_knowledge"].invoke(
             ctx,
             {"question": state["message"], "top_k": rag.settings.rag_top_k},

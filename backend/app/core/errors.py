@@ -60,6 +60,12 @@ class ConflictError(AppError):
     message = "The request conflicts with the current state of the resource."
 
 
+class TooManyRequestsError(AppError):
+    status_code = 429
+    code = "rate_limited"
+    message = "Too many requests. Please try again later."
+
+
 class PayloadTooLargeError(AppError):
     status_code = 413
     code = "file_too_large"

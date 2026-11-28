@@ -5,7 +5,14 @@ from google.cloud.firestore import Client
 
 from app.core.errors import NotFoundError, UnprocessableEntityError
 from app.core.config import Settings
-from app.schemas.agent import AgentCreate, AgentOut, AgentStatus, AgentUpdate
+from app.schemas.agent import (
+    AgentCreate,
+    AgentKnowledgeScope,
+    AgentKnowledgeSource,
+    AgentOut,
+    AgentStatus,
+    AgentUpdate,
+)
 from app.services.guards import require_active_business
 from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
 
@@ -30,6 +37,38 @@ def _validate_model(model: str, settings: Settings) -> str:
             code="unsupported_agent_model",
         )
     return model
+
+
+def _validate_knowledge_sources(
+    db: Client,
+    ctx: BusinessContext,
+    sources: list[AgentKnowledgeSource | dict],
+) -> None:
+    for source_value in sources:
+        source = AgentKnowledgeSource.model_validate(source_value)
+        if not BUSINESS_ID_RE.fullmatch(source.source_id):
+            raise UnprocessableEntityError(
+                "One or more selected knowledge sources are unavailable for this business.",
+                code="invalid_agent_knowledge_source",
+            )
+        collection = "documents" if source.source_type == "document" else "knowledge_entries"
+        data = (
+            db.collection(BUSINESSES)
+            .document(ctx.business_id)
+            .collection(collection)
+            .document(source.source_id)
+            .get()
+            .to_dict()
+        )
+        if (
+            not data
+            or data.get("business_id") != ctx.business_id
+            or (source.source_type == "document" and data.get("is_deleted"))
+        ):
+            raise UnprocessableEntityError(
+                "One or more selected knowledge sources are unavailable for this business.",
+                code="invalid_agent_knowledge_source",
+            )
 
 
 def load_agent(db: Client, ctx: BusinessContext, agent_id: str):
@@ -60,11 +99,15 @@ def list_agents(db: Client, ctx: BusinessContext) -> list[AgentOut]:
 
 def create_agent(db: Client, ctx: BusinessContext, settings: Settings, payload: AgentCreate) -> AgentOut:
     require_active_business(ctx)
+    if payload.knowledge_scope == AgentKnowledgeScope.selected:
+        _validate_knowledge_sources(db, ctx, payload.knowledge_sources)
     now = _now()
     ref = _collection(db, ctx.business_id).document()
     agent = {
-        **payload.model_dump(exclude={"model"}),
+        **payload.model_dump(exclude={"model", "knowledge_scope", "knowledge_sources"}),
         "model": _validate_model(payload.model, settings),
+        "knowledge_scope": payload.knowledge_scope.value,
+        "knowledge_sources": [source.model_dump() for source in payload.knowledge_sources],
         "agent_id": ref.id,
         "business_id": ctx.business_id,
         "status": AgentStatus.active.value,
@@ -81,6 +124,28 @@ def update_agent(db: Client, ctx: BusinessContext, settings: Settings,
     require_active_business(ctx)
     ref, data = load_agent(db, ctx, agent_id)
     changes = payload.model_dump(exclude_unset=True)
+    effective_scope = changes.get("knowledge_scope", data.get("knowledge_scope", AgentKnowledgeScope.all))
+    effective_sources = changes.get(
+        "knowledge_sources",
+        data.get("knowledge_sources", []),
+    )
+    if "knowledge_scope" in changes or "knowledge_sources" in changes:
+        if effective_scope == AgentKnowledgeScope.selected:
+            if not effective_sources:
+                raise UnprocessableEntityError(
+                    "Select at least one knowledge source before limiting this agent.",
+                    code="agent_knowledge_sources_required",
+                )
+            _validate_knowledge_sources(db, ctx, effective_sources)
+        elif "knowledge_sources" in changes:
+            _validate_knowledge_sources(db, ctx, effective_sources)
+    if "knowledge_scope" in changes:
+        changes["knowledge_scope"] = changes["knowledge_scope"].value
+    if "knowledge_sources" in changes:
+        changes["knowledge_sources"] = [
+            AgentKnowledgeSource.model_validate(source).model_dump()
+            for source in changes["knowledge_sources"]
+        ]
     if "model" in changes:
         changes["model"] = _validate_model(changes["model"], settings)
     changes["updated_at"] = _now()
@@ -100,7 +165,8 @@ def set_agent_status(db: Client, ctx: BusinessContext,
 def delete_agent(db: Client, ctx: BusinessContext, agent_id: str) -> None:
     require_active_business(ctx)
     ref, _ = load_agent(db, ctx, agent_id)
-    from app.services.conversation_service import delete_agent_conversations
+    from app.services import conversation_service, website_deployment_service
 
-    delete_agent_conversations(db, ctx.business_id, agent_id)
+    conversation_service.delete_agent_conversations(db, ctx.business_id, agent_id)
+    website_deployment_service.delete_agent_deployments(db, ctx.business_id, agent_id)
     ref.delete()

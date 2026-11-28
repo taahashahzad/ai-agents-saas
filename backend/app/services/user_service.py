@@ -1,12 +1,24 @@
+import logging
 from datetime import datetime, timezone
+from typing import NoReturn
 
-from google.api_core.exceptions import AlreadyExists
+from google.api_core.exceptions import AlreadyExists, ResourceExhausted
 from google.cloud.firestore import Client
 
+from app.core.errors import ServiceUnavailableError
 from app.core.security import AuthenticatedUser
 from app.schemas.user import UserOut, UserUpsert
 
 USERS = "users"
+logger = logging.getLogger(__name__)
+
+
+def _raise_profile_quota_error(exc: ResourceExhausted) -> NoReturn:
+    logger.warning("Firestore quota exceeded while accessing a user profile")
+    raise ServiceUnavailableError(
+        "User profile storage is temporarily unavailable because its quota was exceeded.",
+        code="firestore_quota_exceeded",
+    ) from exc
 
 
 def _out(data: dict, user: AuthenticatedUser) -> UserOut:
@@ -15,14 +27,17 @@ def _out(data: dict, user: AuthenticatedUser) -> UserOut:
 
 
 def get_profile(db: Client, user: AuthenticatedUser) -> UserOut | None:
-    snap = db.collection(USERS).document(user.uid).get()
+    try:
+        snap = db.collection(USERS).document(user.uid).get()
+    except ResourceExhausted as exc:
+        _raise_profile_quota_error(exc)
     if not snap.exists:
         return None
     return _out(snap.to_dict(), user)
 
 
 def upsert_profile(db: Client, user: AuthenticatedUser, payload: UserUpsert) -> tuple[UserOut, bool]:
-    """Create the caller's profile, or refresh it if it already exists.
+    """Create the caller's profile, or refresh changed identity fields if it exists.
 
     Returns (profile, created). Document ID, uid and email come from the verified token.
     `create()` is atomic: it fails with AlreadyExists instead of overwriting, so
@@ -40,9 +55,21 @@ def upsert_profile(db: Client, user: AuthenticatedUser, payload: UserUpsert) -> 
     try:
         ref.create(data)
         return _out(data, user), True
+    except ResourceExhausted as exc:
+        _raise_profile_quota_error(exc)
     except AlreadyExists:
-        updates: dict = {"email": user.email, "updated_at": now}
-        if payload.display_name is not None:
-            updates["display_name"] = payload.display_name
-        ref.update(updates)
-        return _out(ref.get().to_dict(), user), False
+        try:
+            snap = ref.get()
+            existing = snap.to_dict()
+            updates: dict = {}
+            if existing.get("email") != user.email:
+                updates["email"] = user.email
+            if payload.display_name is not None and existing.get("display_name") != payload.display_name:
+                updates["display_name"] = payload.display_name
+            if updates:
+                updates["updated_at"] = now
+                ref.update(updates)
+                existing.update(updates)
+            return _out(existing, user), False
+        except ResourceExhausted as exc:
+            _raise_profile_quota_error(exc)

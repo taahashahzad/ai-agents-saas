@@ -127,6 +127,12 @@ def persist_chat(
         "updated_at": assistant_created_at,
         "last_message_preview": answer[:160],
     }
+    if not is_new:
+        conversation["channel"] = current.get("channel", "dashboard")
+        if current.get("deployment_id"):
+            conversation["deployment_id"] = current["deployment_id"]
+    else:
+        conversation["channel"] = "dashboard"
     user_ref = ref.collection(MESSAGES).document()
     assistant_ref = ref.collection(MESSAGES).document()
     user_message = {

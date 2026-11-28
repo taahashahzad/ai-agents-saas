@@ -1,4 +1,9 @@
+from datetime import datetime, timezone
+
+from google.api_core.exceptions import ResourceExhausted
+
 from tests.conftest import bearer
+from tests.fake_firestore import FakeDocumentReference
 
 
 def test_profile_missing_before_creation(client):
@@ -73,3 +78,30 @@ def test_second_post_refreshes_updated_at(client):
     first = client.post("/api/v1/users/me", headers=bearer("alice")).json()
     second = client.post("/api/v1/users/me", json={"display_name": "New"}, headers=bearer("alice")).json()
     assert second["updated_at"] >= first["updated_at"]
+
+
+def test_unchanged_profile_sync_does_not_update_document(client):
+    first = client.post("/api/v1/users/me", headers=bearer("alice")).json()
+    second = client.post("/api/v1/users/me", headers=bearer("alice")).json()
+    assert second["updated_at"] == first["updated_at"]
+
+
+def test_profile_sync_translates_firestore_quota_error(client, fake_db, monkeypatch):
+    fake_db.docs["users/alice-uid"] = {
+        "uid": "alice-uid",
+        "email": "alice@example.com",
+        "display_name": "Alice A",
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    original_get = FakeDocumentReference.get
+
+    def raise_quota_for_profile(ref, transaction=None):
+        if ref.path == "users/alice-uid":
+            raise ResourceExhausted("Quota exceeded.")
+        return original_get(ref, transaction=transaction)
+
+    monkeypatch.setattr(FakeDocumentReference, "get", raise_quota_for_profile)
+    response = client.post("/api/v1/users/me", headers=bearer("alice"))
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "firestore_quota_exceeded"

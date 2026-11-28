@@ -126,7 +126,7 @@ its conversations and messages.
 | GET | `/businesses/{business_id}/agents/{agent_id}` | Get an agent configuration |
 | PATCH | `/businesses/{business_id}/agents/{agent_id}` | Update configuration |
 | PATCH | `/businesses/{business_id}/agents/{agent_id}/status` | Activate or deactivate |
-| DELETE | `/businesses/{business_id}/agents/{agent_id}` | Delete agent and all its conversations/messages |
+| DELETE | `/businesses/{business_id}/agents/{agent_id}` | Delete agent, conversations/messages, and linked website deployments |
 | POST | `/businesses/{business_id}/agents/{agent_id}/chat` | Test an active agent and persist a chat turn |
 | GET | `/businesses/{business_id}/agents/{agent_id}/conversations` | List recent conversations for that agent |
 | GET | `/businesses/{business_id}/conversations/{conversation_id}` | Get a conversation and up to 100 recent messages |
@@ -147,7 +147,12 @@ Request:
   "language": "English",
   "model": "default",
   "temperature": 0.2,
-  "response_length": "standard"
+  "response_length": "standard",
+  "knowledge_scope": "selected",
+  "knowledge_sources": [
+    { "source_type": "document", "source_id": "document-id" },
+    { "source_type": "knowledge", "source_id": "entry-id" }
+  ]
 }
 ```
 
@@ -158,6 +163,10 @@ required. `description` is at most 1000 chars, `personality` 1-80,
 `model: "default"` or the currently configured backend chat model only. The
 backend chooses the model from `OPENAI_CHAT_MODEL`, never from an arbitrary
 client-supplied identifier. Agent type is a label, not a separate runtime.
+`knowledge_scope` defaults to `all` for existing behavior, or can be `selected`
+to restrict retrieval to the listed `{source_type, source_id}` pairs. Source
+types are `document` and `knowledge`; selected sources must exist in the same
+business, and a selected scope requires at least one source.
 
 Response is `201 AgentOut`:
 
@@ -175,6 +184,10 @@ Response is `201 AgentOut`:
   "model": "gpt-4o-mini",
   "temperature": 0.2,
   "response_length": "standard",
+  "knowledge_scope": "selected",
+  "knowledge_sources": [
+    { "source_type": "document", "source_id": "document-id" }
+  ],
   "status": "active",
   "created_by": "verified-firebase-uid",
   "created_at": "2026-01-01T00:00:00Z",
@@ -240,6 +253,85 @@ Delete operations return `204`.
 Other relevant errors: `404 agent_not_found` / `conversation_not_found`,
 `409 agent_inactive` / `business_archived`, `422 unsupported_agent_model` or
 validation errors, and `503 agent_runtime_unavailable` for provider failures.
+
+## Website deployments and public widget
+
+Deployment management routes require Firebase authentication and
+`agents:manage` permission. Their records are stored in the top-level
+`website_deployments/{deployment_id}` collection and include the owning
+`business_id`. A deployment can only attach to an agent in that same business.
+Archived businesses cannot mutate deployments.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/businesses/{business_id}/website-deployments` | Create deployment |
+| GET | `/businesses/{business_id}/website-deployments` | List deployments |
+| GET | `/businesses/{business_id}/website-deployments/{deployment_id}` | Get deployment |
+| PATCH | `/businesses/{business_id}/website-deployments/{deployment_id}` | Update settings |
+| PATCH | `/businesses/{business_id}/website-deployments/{deployment_id}/status` | Activate/deactivate |
+| DELETE | `/businesses/{business_id}/website-deployments/{deployment_id}` | Delete deployment |
+
+Creation example:
+
+```json
+{
+  "agent_id": "existing-business-agent-id",
+  "allowed_domains": ["example.com", "shop.example.com"],
+  "widget_title": "Chat with us",
+  "welcome_message": "Hello! How can I help?",
+  "primary_color": "#4F46E5",
+  "widget_position": "bottom_right",
+  "language": "English"
+}
+```
+
+Allowed domains are exact host names (no scheme, path, wildcard, or port);
+public chat initialization accepts HTTPS origins only.
+The dashboard generates the embed code using its current SaaS origin and the
+deployment ID returned by the API:
+
+```html
+<script src="https://YOUR_SAAS_DOMAIN/widget.js" data-deployment-id="PUBLIC_DEPLOYMENT_ID" async></script>
+```
+
+The displayed production code contains real values; the placeholders above
+are illustrative only. Paste it before the website's closing `</body>` tag.
+`frontend/public/widget.js` creates a launcher and an isolated iframe at
+`/widget`; the React widget does not inject app code into the host page.
+
+The visitor API is intentionally unauthenticated by Firebase:
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/public/widget/{deployment_id}/sessions` | Validate allowed origin and create a scoped 30-minute session |
+| POST | `/public/widget/chat` | Send a message using only the deployment/session-resolved tenant and agent |
+
+Initialization request:
+
+```json
+{"site_origin": "https://example.com"}
+```
+
+The response contains a random `session_token`, its expiry, and only the
+public widget title, welcome message, color, position, and language. The token
+is stored server-side as a SHA-256 hash in
+`website_chat_sessions/{token_hash}`. The chat request contains that token,
+the same site origin, and a 1-4000 character message; it cannot supply a
+business ID, agent ID, conversation ID, or tool choice. Successful messages
+are persisted in the existing business conversation path with
+`channel: "website"` and the deployment ID. The public response includes the
+answer and safe source excerpts, not internal business/vector identifiers.
+
+The iframe's browser referrer is checked against the exact allowlist on
+initialization and on every message. This check is an embedding restriction,
+not authentication; tokens are random and short-lived, the backend resolves
+tenant ownership from Firestore, and public requests are transactionally
+rate-limited by deployment, session, and client IP. Proxy deployments must
+configure trusted proxy handling for accurate client IP limits. Firestore TTL
+policies for session and rate-limit `expires_at` fields are included in
+`firestore.indexes.json`. Set a server-only `WIDGET_RATE_LIMIT_SECRET` of at
+least 32 random characters; the public widget endpoints return
+`503 widget_not_configured` when it is absent.
 
 ## Error behavior
 

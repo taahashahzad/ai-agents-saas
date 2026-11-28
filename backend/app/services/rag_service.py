@@ -191,22 +191,46 @@ class RagService:
             raise RagServiceError("Knowledge cleanup is temporarily unavailable.") from exc
 
     def retrieve_sources(
-        self, business_id: str, question: str, top_k: int | None = None
+        self,
+        business_id: str,
+        question: str,
+        top_k: int | None = None,
+        allowed_sources: list[tuple[str, str]] | None = None,
     ) -> list[RagSource]:
         limit = top_k or self.settings.rag_top_k
         if not 1 <= limit <= 20:
             raise ValueError("top_k must be between 1 and 20.")
+        if allowed_sources is not None and not allowed_sources:
+            return []
         [query_vector] = self._embed([question])
         self._ensure_collection()
+        required = [
+            models.FieldCondition(key="business_id", match=models.MatchValue(value=business_id))
+        ]
+        if allowed_sources is not None:
+            source_filters = [
+                models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="source_type",
+                            match=models.MatchValue(value=source_type),
+                        ),
+                        models.FieldCondition(
+                            key="source_id",
+                            match=models.MatchValue(value=source_id),
+                        ),
+                    ]
+                )
+                for source_type, source_id in allowed_sources
+            ]
+        else:
+            source_filters = None
         try:
+            query_filter = models.Filter(must=required, should=source_filters)
             response = self.qdrant.query_points(
                 collection_name=self.settings.qdrant_collection,
                 query=query_vector,
-                query_filter=models.Filter(
-                    must=[models.FieldCondition(
-                        key="business_id", match=models.MatchValue(value=business_id)
-                    )]
-                ),
+                query_filter=query_filter,
                 limit=limit,
                 with_payload=True,
                 with_vectors=False,
@@ -215,6 +239,11 @@ class RagService:
                 point for point in response.points
                 if point.payload
                 and point.payload.get("business_id") == business_id
+                and (
+                    allowed_sources is None
+                    or (point.payload.get("source_type"), point.payload.get("source_id"))
+                    in allowed_sources
+                )
                 and point.score >= self.settings.rag_min_score
             ]
         except Exception as exc:

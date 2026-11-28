@@ -50,6 +50,7 @@ class Settings:
     openai_chat_model: str = "gpt-4o-mini"
     qdrant_url: str | None = None
     qdrant_api_key: str | None = field(default=None, repr=False)
+    widget_rate_limit_secret: str | None = field(default=None, repr=False)
     qdrant_collection: str = "business_knowledge"
     rag_chunk_size: int = 1000
     rag_chunk_overlap: int = 150
@@ -121,6 +122,7 @@ def get_settings() -> Settings:
         openai_chat_model=_env("OPENAI_CHAT_MODEL") or "gpt-4o-mini",
         qdrant_url=qdrant_url,
         qdrant_api_key=_env("QDRANT_API_KEY"),
+        widget_rate_limit_secret=_env("WIDGET_RATE_LIMIT_SECRET"),
         qdrant_collection=_env("QDRANT_COLLECTION") or "business_knowledge",
         rag_chunk_size=chunk_size,
         rag_chunk_overlap=chunk_overlap,

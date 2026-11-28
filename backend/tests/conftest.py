@@ -76,7 +76,8 @@ def client(fake_db, fake_storage, monkeypatch):
     settings = Settings(app_env="test", cors_origins=[ALLOWED_ORIGIN], firebase_credentials_path=None,
                         firebase_project_id=None, check_token_revoked=False, log_level="WARNING",
                         require_verified_email=True, invitation_ttl_days=7,
-                        max_upload_bytes=200_000)  # no R2 credentials: tests never touch real storage
+                        max_upload_bytes=200_000,
+                        widget_rate_limit_secret="tests-only-widget-rate-limit-secret")  # no R2 credentials: tests never touch real storage
     app = create_app(settings)
     app.dependency_overrides[get_db] = lambda: fake_db
     app.dependency_overrides[get_storage] = lambda: fake_storage
