@@ -46,11 +46,11 @@ def load_conversation(db: Client, ctx: BusinessContext, conversation_id: str,
     return ref, data
 
 
-def _message_docs(ref):
+def _message_docs(ref, limit=MAX_HISTORY_MESSAGES):
     snapshots = (
         ref.collection(MESSAGES)
         .order_by("created_at", direction=Query.DESCENDING)
-        .limit(MAX_HISTORY_MESSAGES)
+        .limit(limit)
         .stream()
     )
     messages = [snap.to_dict() or {} for snap in snapshots]
@@ -89,8 +89,14 @@ def get_conversation(db: Client, ctx: BusinessContext, conversation_id: str) -> 
 
 def runtime_history(db: Client, ctx: BusinessContext, conversation_id: str, agent_id: str) -> list[dict]:
     ref, _ = load_conversation(db, ctx, conversation_id, agent_id)
-    messages = _message_docs(ref)[-RUNTIME_HISTORY_MESSAGES:]
-    return [{"role": message["role"], "content": message["content"]} for message in messages]
+    return history_for(ref)
+
+
+def history_for(ref) -> list[dict]:
+    return [
+        {"role": message["role"], "content": message["content"]}
+        for message in _message_docs(ref, RUNTIME_HISTORY_MESSAGES)
+    ]
 
 
 def persist_chat(
@@ -101,6 +107,10 @@ def persist_chat(
     answer: str,
     sources: list,
     conversation_id: str | None,
+    *,
+    loaded_conversation: tuple | None = None,
+    transaction=None,
+    preview_state: dict | None = None,
 ) -> AgentChatOut:
     now = _now()
     assistant_created_at = now + timedelta(microseconds=1)
@@ -111,7 +121,7 @@ def persist_chat(
         else _collection(db, ctx.business_id).document(conversation_id)
     )
     if not is_new:
-        _, current = load_conversation(db, ctx, conversation_id, agent_id)
+        _, current = loaded_conversation or load_conversation(db, ctx, conversation_id, agent_id)
         if current.get("status") != "active":
             raise NotFoundError("Conversation not found.", code="conversation_not_found")
         created_at = current["created_at"]
@@ -133,6 +143,8 @@ def persist_chat(
             conversation["deployment_id"] = current["deployment_id"]
     else:
         conversation["channel"] = "dashboard"
+    if preview_state is not None:
+        conversation["preview_tool_state"] = preview_state
     user_ref = ref.collection(MESSAGES).document()
     assistant_ref = ref.collection(MESSAGES).document()
     user_message = {
@@ -152,11 +164,15 @@ def persist_chat(
         "created_at": assistant_created_at,
     }
 
-    batch = db.batch()
-    batch.set(ref, conversation)
+    batch = transaction if transaction is not None else db.batch()
+    if is_new:
+        batch.set(ref, conversation)
+    else:
+        batch.update(ref, conversation)
     batch.set(user_ref, user_message)
     batch.set(assistant_ref, assistant_message)
-    batch.commit()
+    if transaction is None:
+        batch.commit()
     return AgentChatOut(
         conversation_id=ref.id,
         user_message=_message_out(user_message),

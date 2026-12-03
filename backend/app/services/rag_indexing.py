@@ -11,6 +11,7 @@ from app.schemas.knowledge import KnowledgeOut
 from app.services import document_processing
 from app.services.membership_service import BusinessContext
 from app.services.rag_service import RagService, RagServiceError
+from app.services.observability import context as telemetry
 
 logger = logging.getLogger(__name__)
 BUSINESSES = "businesses"
@@ -62,6 +63,7 @@ def index_document(db: Client, storage, ctx: BusinessContext, document_id: str,
             document_id=document_id,
         )
     except (StorageError, UnicodeDecodeError, RagServiceError) as exc:
+        telemetry.fail("document_indexing", "document_indexing")
         message = ("Extracted text could not be read for indexing."
                    if isinstance(exc, (StorageError, UnicodeDecodeError))
                    else str(exc))
@@ -118,6 +120,7 @@ def sync_knowledge_entry(db: Client, ctx: BusinessContext, entry_id: str,
         )
     except RagServiceError as exc:
         ref.update(_status_fields("failed", error=str(exc)))
+        telemetry.fail("document_indexing", "knowledge_indexing")
         logger.warning("Knowledge entry indexing failed (%s)", type(exc).__name__)
         if raise_on_failure:
             raise ServiceUnavailableError(str(exc), code="indexing_failed") from exc

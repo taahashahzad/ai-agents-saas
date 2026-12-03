@@ -270,6 +270,10 @@ Archived businesses cannot mutate deployments.
 | PATCH | `/businesses/{business_id}/website-deployments/{deployment_id}` | Update settings |
 | PATCH | `/businesses/{business_id}/website-deployments/{deployment_id}/status` | Activate/deactivate |
 | DELETE | `/businesses/{business_id}/website-deployments/{deployment_id}` | Delete deployment |
+| GET, PUT | `/businesses/{business_id}/website-deployments/operations/restaurant` | Read or replace the restaurant's tool settings |
+| GET | `/businesses/{business_id}/website-deployments/operations/restaurant/actions` | List up to 50 recent confirmed restaurant requests |
+| GET, PUT | `/businesses/{business_id}/website-deployments/operations/{category}` | Read or replace the clinic or school schedule |
+| GET | `/businesses/{business_id}/website-deployments/operations/{category}/actions` | Read confirmed requests for the business category |
 
 Creation example:
 
@@ -280,6 +284,11 @@ Creation example:
   "widget_title": "Chat with us",
   "welcome_message": "Hello! How can I help?",
   "primary_color": "#4F46E5",
+  "secondary_color": "#0F766E",
+  "business_logo_url": "https://example.com/logo.png",
+  "agent_avatar_url": "",
+  "theme": "light",
+  "suggested_questions": ["What is on the menu?", "Can I reserve a table?"],
   "widget_position": "bottom_right",
   "language": "English"
 }
@@ -296,8 +305,11 @@ deployment ID returned by the API:
 
 The displayed production code contains real values; the placeholders above
 are illustrative only. Paste it before the website's closing `</body>` tag.
-`frontend/public/widget.js` creates a launcher and an isolated iframe at
-`/widget`; the React widget does not inject app code into the host page.
+`frontend/public/widget.js` creates a shadow DOM launcher and lazily loads the
+separate React entry at `/widget.html` on the first open. Publish that file
+with the normal Vite build. Keep the SPA fallback for the legacy `/widget`
+URL. The generated embed can include the initial launcher color and position.
+Opening the chat updates both from the saved configuration.
 
 The visitor API is intentionally unauthenticated by Firebase:
 
@@ -305,6 +317,7 @@ The visitor API is intentionally unauthenticated by Firebase:
 |---|---|---|
 | POST | `/public/widget/{deployment_id}/sessions` | Validate allowed origin and create a scoped 30-minute session |
 | POST | `/public/widget/chat` | Send a message using only the deployment/session-resolved tenant and agent |
+| POST | `/public/widget/chat/stream` | Stream an agent turn or confirm a prepared action |
 
 Initialization request:
 
@@ -312,26 +325,95 @@ Initialization request:
 {"site_origin": "https://example.com"}
 ```
 
-The response contains a random `session_token`, its expiry, and only the
-public widget title, welcome message, color, position, and language. The token
+The response contains a random `session_token`, its expiry, and public
+branding, business display name, welcome message, position, and language. The token
 is stored server-side as a SHA-256 hash in
 `website_chat_sessions/{token_hash}`. The chat request contains that token,
 the same site origin, and a 1-4000 character message; it cannot supply a
 business ID, agent ID, conversation ID, or tool choice. Successful messages
 are persisted in the existing business conversation path with
 `channel: "website"` and the deployment ID. The public response includes the
-answer and safe source excerpts, not internal business/vector identifiers.
+answer and public source excerpts.
+
+The streaming route accepts the same request and returns
+`application/x-ndjson`. The response sends zero or more
+`{"type":"delta","text":"..."}` lines followed by a terminal
+`{"type":"done","answer":"...","sources":[],"confirmation":null,"options":[]}` line.
+Use the terminal answer to replace any provisional text. Failures before
+streaming use the usual HTTP error shape. Stream failures end with
+`{"type":"error","code":"...","message":"..."}`.
+
+A catalog reply can include priced `options` with `id`, `label`, `price`, and
+`description`. To select an option, send its `choice_id` with the current
+session token, origin, and message. The ID refers to an option in that
+conversation's draft. Visitors can also type the menu ID or variant name.
+Selecting an option prepares the order and prompts for a missing quantity.
+
+For a prepared action, `confirmation` contains an `id` and a customer-visible
+`summary`. After the visitor explicitly confirms the summary, send the same
+token and origin with a message and `confirmation_id`. The server validates
+the proposal against the tenant and conversation, rechecks operations data,
+and commits the action, receipt, and chat reply together. A confirmed ID can be retried
+in its original session and returns the same result. Sending a new message in
+that conversation replaces the unconfirmed proposal. Proposals expire after
+10 minutes, and new chats have separate sessions and drafts.
+
+Restaurant owners and admins configure menu items, prices in minor currency
+units, categories, sizes, descriptions, custom fields, bundle deals, local
+reservation slots with seat capacity, and the IANA timezone
+in **Website Chatbot → Restaurant operations**. Enabling either capability
+applies to the restaurant's active website deployments. Firestore paths are
+`businesses/{business_id}/operations/restaurant` for settings,
+`businesses/{business_id}/operations/slot-{date}T{time}` for booked seat counts,
+and `businesses/{business_id}/website_actions/{id}` for receipts. The conversation
+document holds the current draft. Existing deployments gain branding defaults
+and keep their existing documents. These additions require no new Firestore
+indexes or client rules. Orders are pickup requests recorded for staff
+fulfillment. Payments, external POS systems, and external booking calendars
+would require separate integrations.
+
+Deals have a fixed price and refer to existing menu items and quantities.
+They are offered and confirmed only while the deal and all included items
+are available. Existing menus can gain categories, sizes, and descriptions
+as needed because those fields default to blank.
+
+**Clinic operations** manages provider names, specialties, and appointment
+times. **School operations** manages admissions visit types, campus details,
+and visit times with capacity in visitor groups. Both use the website
+widget's existing conversation and explicit confirmation flow. Each clinic
+or school schedule is stored under `businesses/{business_id}/operations/{category}`.
+Slots use the business's chosen timezone and are checked again when the visitor
+confirms. A clinic provider can accept one appointment per slot.
+
+The server selects tools from the stored business category for each turn and
+rechecks it at confirmation. Owners and admins can manage the matching
+operations page for their business. Clinic appointments and school visits use
+the same tenant receipt collection, with each receipt labeled by category.
+
+The dashboard playground and JSON chat route can look up saved menu items and
+available slots and preview an order or reservation. The streaming website
+widget submits a previewed action after visitor confirmation.
 
 The iframe's browser referrer is checked against the exact allowlist on
 initialization and on every message. This check is an embedding restriction,
 not authentication; tokens are random and short-lived, the backend resolves
 tenant ownership from Firestore, and public requests are transactionally
 rate-limited by deployment, session, and client IP. Proxy deployments must
-configure trusted proxy handling for accurate client IP limits. Firestore TTL
-policies for session and rate-limit `expires_at` fields are included in
-`firestore.indexes.json`. Set a server-only `WIDGET_RATE_LIMIT_SECRET` of at
+configure trusted proxy handling for accurate client IP limits. The backend
+enforces session expiration, and the [standalone cleanup job](PLATFORM_ADMIN.md#schedule-retention-cleanup)
+removes expired session and rate-limit records. Set a server-only `WIDGET_RATE_LIMIT_SECRET` of at
 least 32 random characters; the public widget endpoints return
 `503 widget_not_configured` when it is absent.
+
+The website embed uses the existing Firebase/Firestore and server-side
+OpenAI/Qdrant configuration. The SPA origin belongs in `CORS_ORIGINS` when
+it differs from the API origin. Set `VITE_API_BASE_URL` to the API at build
+time. Configure the reverse proxy to forward NDJSON chunks as they arrive.
+Logs report session configuration and total time, authorization, embeddings,
+vector search, RAG retrieval, model first token and generation, tool
+execution, and total turn time. The browser records launcher mount,
+iframe mount, configuration, first response text, and total response using
+`performance.getEntriesByType("measure")` in the host or widget frame.
 
 ## Error behavior
 

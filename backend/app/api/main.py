@@ -12,6 +12,8 @@ from app.core.limits import UploadSizeLimitMiddleware
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level.upper())
+    for name in ("openai", "qdrant_client"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     app = FastAPI(
         title="AI Agent SaaS - Backend API",
@@ -28,7 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,  # Bearer tokens are sent in a header, not cookies
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
         max_age=600,
     )

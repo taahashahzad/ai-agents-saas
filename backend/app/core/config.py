@@ -29,7 +29,7 @@ def _bool(value: str | None, default: bool = False) -> bool:
 @dataclass(frozen=True)
 class Settings:
     app_env: str
-    cors_origins: list[str]
+    cors_origins: list[str] = field(hash=False)
     firebase_credentials_path: str | None
     firebase_project_id: str | None
     check_token_revoked: bool
@@ -56,6 +56,8 @@ class Settings:
     rag_chunk_overlap: int = 150
     rag_top_k: int = 5
     rag_min_score: float = 0.2
+    telemetry_enabled: bool = True
+    telemetry_retention_days: int = 120
 
     @property
     def is_production(self) -> bool:
@@ -128,4 +130,6 @@ def get_settings() -> Settings:
         rag_chunk_overlap=chunk_overlap,
         rag_top_k=top_k,
         rag_min_score=min_score,
+        telemetry_enabled=_bool(os.getenv("TELEMETRY_ENABLED"), default=True),
+        telemetry_retention_days=min(365, max(1, int(os.getenv("TELEMETRY_RETENTION_DAYS", "120")))),
     )

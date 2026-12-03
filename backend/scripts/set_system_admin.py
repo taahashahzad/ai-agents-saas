@@ -32,7 +32,9 @@ def main() -> None:
     else:
         claims["platform_role"] = SYSTEM_ADMIN
     auth.set_custom_user_claims(args.uid, claims or None)
-    print(f"{'Revoked' if args.revoke else 'Granted'} {SYSTEM_ADMIN} for uid={args.uid} ({user.email})")
+    if args.revoke:
+        auth.revoke_refresh_tokens(args.uid)
+    print(f"{'Revoked' if args.revoke else 'Granted'} {SYSTEM_ADMIN} for uid={args.uid}")
 
 
 if __name__ == "__main__":

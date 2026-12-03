@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
@@ -15,6 +15,29 @@ class DeploymentStatus(str, Enum):
 class WidgetPosition(str, Enum):
     bottom_right = "bottom_right"
     bottom_left = "bottom_left"
+
+
+HexColor = Annotated[str, StringConstraints(pattern=r"^#[0-9A-Fa-f]{6}$")]
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+ImageURL = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2048)]
+
+
+def validate_image_url(value: str | None) -> str | None:
+    if value:
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username or url.password:
+            raise ValueError("Use an HTTPS image URL.")
+    return value
+
+
+class WidgetBranding(BaseModel):
+    secondary_color: HexColor = "#0F766E"
+    business_logo_url: ImageURL = ""
+    agent_avatar_url: ImageURL = ""
+    theme: Literal["light", "dark"] = "light"
+    suggested_questions: list[Question] = Field(default_factory=list, max_length=6)
+
+    _image = field_validator("business_logo_url", "agent_avatar_url")(validate_image_url)
 
 
 def normalize_domain(value: str) -> str:
@@ -38,7 +61,7 @@ def normalize_domain(value: str) -> str:
     return host
 
 
-class WebsiteDeploymentCreate(BaseModel):
+class WebsiteDeploymentCreate(WidgetBranding):
     model_config = ConfigDict(extra="forbid")
 
     agent_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -68,6 +91,13 @@ class WebsiteDeploymentUpdate(BaseModel):
     primary_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     widget_position: WidgetPosition | None = None
     language: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)] | None = None
+    secondary_color: HexColor | None = None
+    business_logo_url: ImageURL | None = None
+    agent_avatar_url: ImageURL | None = None
+    theme: Literal["light", "dark"] | None = None
+    suggested_questions: list[Question] | None = Field(default=None, max_length=6)
+
+    _image = field_validator("business_logo_url", "agent_avatar_url")(validate_image_url)
 
     @field_validator("allowed_domains")
     @classmethod
@@ -91,7 +121,7 @@ class WebsiteDeploymentStatusUpdate(BaseModel):
     status: DeploymentStatus
 
 
-class WebsiteDeploymentOut(BaseModel):
+class WebsiteDeploymentOut(WidgetBranding):
     deployment_id: str
     business_id: str
     agent_id: str

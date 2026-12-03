@@ -271,7 +271,8 @@ expire after 30 minutes. Website conversations use the existing conversations co
 | `knowledge_entries` | `category` ASC, `created_at` DESC | list entries filtered by category |
 
 Both are in `firestore.indexes.json`: `firebase deploy --only firestore:indexes`, then wait until they show **Enabled**.
-The same deployment config enables Firestore TTL cleanup on `expires_at` for website sessions and rate-limit windows.
+The deployment config indexes `expires_at` for the [standalone cleanup job](docs/PLATFORM_ADMIN.md#schedule-retention-cleanup),
+which also removes expired website sessions and rate-limit windows.
 
 ### New dependencies and environment variables
 
@@ -335,6 +336,7 @@ Full request/response details and examples: **`docs/FRONTEND_API_CONTRACT.md`**.
 | DELETE | `/businesses/{id}/website-deployments/{deployment_id}` | 204 | owner, admin |
 | POST | `/public/widget/{deployment_id}/sessions` | 200 scoped session/config | public, allowed site origin |
 | POST | `/public/widget/chat` | 200 answer and safe source excerpts | public, valid scoped session |
+| POST | `/public/widget/chat/stream` | NDJSON answer, preparation, or confirmation | public, valid scoped session |
 
 ### Website chatbot installation
 
@@ -347,7 +349,10 @@ the exact installation snippet for the current SaaS frontend origin:
 
 The dashboard supplies the real host and deployment ID; do not copy this illustrative placeholder. Paste the code
 before `</body>` in WordPress, Shopify, Wix, a React/Next.js layout, or a custom HTML page. The loader opens a
-SaaS-hosted iframe at `/widget`; `frontend/public/widget.js` is included in the frontend production build.
+SaaS-hosted iframe at `/widget.html` on opening the launcher. The frontend production build
+includes the separate widget entry and `frontend/public/widget.js`. See the
+[website deployment API contract](docs/FRONTEND_API_CONTRACT.md#website-deployments-and-public-widget)
+for restaurant setup, streaming events, and timings.
 Configure the existing `VITE_API_BASE_URL` and backend `CORS_ORIGINS` for the deployed SaaS frontend as usual.
 
 The public routes do not use Firebase authentication. Initialization checks the exact allowed HTTPS host supplied by the
@@ -367,7 +372,7 @@ to the browser. Deleting or deactivating a deployment immediately prevents its e
 
 #### Manual website-chat test
 
-1. Deploy Firestore indexes/TTL policies with `firebase deploy --only firestore:indexes`.
+1. Deploy Firestore indexes with `firebase deploy --only firestore:indexes`.
 2. Set `WIDGET_RATE_LIMIT_SECRET` to a random secret of at least 32 characters on the backend, configure the
    existing OpenAI/Qdrant settings, and restart the API. Confirm the deployed frontend origin is in `CORS_ORIGINS`
    and `VITE_API_BASE_URL` points to the API.
@@ -532,3 +537,8 @@ Phase 2 coverage: `test_multitenancy_scenarios.py` (brief scenarios 1-8), `test_
   be smoke-tested once against a real project or the Firestore emulator.
 - `GET /businesses` is not paginated.
 - Phase 3 limitations are listed in the "Phase 3: Knowledge Base" section.
+
+## Platform administration
+
+See [Platform administration](docs/PLATFORM_ADMIN.md) for the System Admin dashboard,
+Firestore rollout, telemetry configuration, pricing, and verification.

@@ -112,6 +112,8 @@ def _body(code: str, message: str, details: list | None = None) -> dict:
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError):
+        from app.services.observability import context as telemetry
+        telemetry.fail(telemetry.category(exc), "request")
         return JSONResponse(status_code=exc.status_code, content=_body(exc.code, exc.message),
                             headers=exc.headers)
 

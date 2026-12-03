@@ -18,6 +18,7 @@ from app.core.errors import ConflictError, NotFoundError
 from app.core.storage import StorageError
 from app.schemas.document import DocumentStatus, DocumentType
 from app.services.text_extraction import ExtractionError, extract_text
+from app.services.observability import context as telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ def process_document(db: Client, storage, business_id: str, document_id: str) ->
         return True
 
     kept = transactions.run_in_transaction(db, finalize)
+    if kept and result["status"] == DocumentStatus.failed.value:
+        telemetry.fail("document_processing", "document_processing")
     if not kept and result.get("extracted_text_path"):
         try:
             storage.delete(out_path)  # don't leave an orphan for a deleted document

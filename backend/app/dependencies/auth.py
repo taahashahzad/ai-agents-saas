@@ -20,12 +20,15 @@ def get_current_user(
 ) -> AuthenticatedUser:
     """Protects a route. Sync on purpose: token verification may do blocking I/O,
     so FastAPI runs it in a worker thread."""
-    if credentials is None or not credentials.credentials:
-        raise AuthenticationError("Missing or malformed Authorization header. Expected 'Bearer <token>'.")
-    return verify_firebase_token(
-        credentials.credentials,
-        check_revoked=request.app.state.settings.check_token_revoked,
-    )
+    return _verified_user(credentials, request.app.state.settings.check_token_revoked)
+
+
+def _verified_user(credentials: HTTPAuthorizationCredentials | None, check_revoked: bool):
+    from app.services.observability import context as telemetry
+    with telemetry.stage("authentication"):
+        if credentials is None or not credentials.credentials:
+            raise AuthenticationError("Missing or malformed Authorization header. Expected 'Bearer <token>'.")
+        return verify_firebase_token(credentials.credentials, check_revoked=check_revoked)
 
 
 def get_invitee(
@@ -47,8 +50,11 @@ def get_invitee(
     return InviteeIdentity(uid=user.uid, email=email)
 
 
-def require_platform_admin(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
-    """For future platform-level endpoints only. Grants no access to any business."""
+def require_platform_admin(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> AuthenticatedUser:
+    """Verifies current Firebase credentials for platform-only operations."""
+    user = _verified_user(credentials, check_revoked=True)
     if user.platform_role != SYSTEM_ADMIN:
         raise ForbiddenError("Platform administrator access required.", code="platform_admin_required")
     return user

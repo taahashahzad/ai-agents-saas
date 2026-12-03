@@ -13,7 +13,7 @@ export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null); // Firebase user
-  const [profile, setProfile] = useState(null); // Backend profile (best effort)
+  const [profile, setProfile] = useState(null); // Firebase identity and verified token claims
   const [loading, setLoading] = useState(true);
 
   const loadProfile = useCallback(async (firebaseUser = auth.currentUser) => {
@@ -23,12 +23,15 @@ export function AuthProvider({ children }) {
     }
 
     try {
-      const data = await syncUser({
-        display_name: firebaseUser.displayName || undefined,
+      const token = await firebaseUser.getIdTokenResult();
+      setProfile({
+        uid: firebaseUser.uid,
+        email: firebaseUser.email,
+        display_name: firebaseUser.displayName,
+        platform_role: token.claims.platform_role === 'system_admin' ? 'system_admin' : null,
       });
-      setProfile(data?.user || data);
     } catch {
-      // Backend profile is optional for rendering; fall back to Firebase data.
+      // The Firebase identity remains available if token claims cannot be read.
       setProfile(null);
     }
   }, []);

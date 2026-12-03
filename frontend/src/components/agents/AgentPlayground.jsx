@@ -132,7 +132,7 @@ export default function AgentPlayground({ businessId, agent }) {
 
   const historyOptions = conversations.map((item) => ({
     value: item.conversation_id,
-    label: `${formatDate(item.updated_at)} · ${item.last_message_preview || 'Conversation'}`,
+    label: `${item.channel === 'website' ? 'Website · ' : ''}${formatDate(item.updated_at)} · ${item.last_message_preview || 'Conversation'}`,
   }));
 
   return (

@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from fastapi import Depends
 from openai import OpenAI
 from qdrant_client import QdrantClient
@@ -8,6 +10,7 @@ from app.dependencies.settings import get_app_settings
 from app.services.rag_service import RagService
 
 
+@lru_cache(maxsize=4)
 def _create_service(settings: Settings) -> RagService:
     if not settings.rag_configured:
         raise ServiceUnavailableError(
@@ -17,7 +20,7 @@ def _create_service(settings: Settings) -> RagService:
     try:
         return RagService(
             settings,
-            OpenAI(api_key=settings.openai_api_key),
+            OpenAI(api_key=settings.openai_api_key, timeout=30.0),
             QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key),
         )
     except Exception as exc:

@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Button from '../components/Button';
 import Card from '../components/Card';
@@ -14,8 +15,16 @@ import { deleteAgent, listAgents, updateAgentStatus } from '../services/agentSer
 import { formatDate } from '../utils/constants';
 import { getErrorMessage } from '../utils/errors';
 
+const TABS = [
+  { id: 'agents', label: 'Agents' },
+  { id: 'knowledge', label: 'Knowledge Access' },
+  { id: 'playground', label: 'RAG Playground' },
+];
+
 export default function AgentManagementPage() {
   const { activeBusiness, activeBusinessId, role, permissions, loading: businessLoading } = useBusiness();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.some((item) => item.id === params.get('tab')) ? params.get('tab') : 'agents';
   const [agents, setAgents] = useState([]);
   const [agentsBusinessId, setAgentsBusinessId] = useState('');
   const [selectedId, setSelectedId] = useState('');
@@ -33,6 +42,7 @@ export default function AgentManagementPage() {
   businessIdRef.current = activeBusinessId;
 
   const canManage = Boolean(permissions.manageAgents && activeBusiness?.status !== 'archived');
+  const selectTab = (id) => setParams(id === 'agents' ? {} : { tab: id }, { replace: true });
   const refresh = useCallback(async () => {
     if (!activeBusinessId || !permissions.manageAgents) {
       setAgents([]);
@@ -77,6 +87,7 @@ export default function AgentManagementPage() {
 
   const visibleAgents = agentsBusinessId === activeBusinessId ? agents : [];
   const selected = visibleAgents.find((agent) => agent.agent_id === selectedId) || null;
+  const selectedSources = selected?.knowledge_sources || [];
   const openForm = (agent) => {
     setFormBusinessId(activeBusinessId);
     setFormAgent(agent);
@@ -174,115 +185,171 @@ export default function AgentManagementPage() {
       {notice && <Notice onDismiss={() => setNotice('')}>{notice}</Notice>}
       <ErrorAlert message={actionError} />
 
-      {loading ? (
-        <Spinner label="Loading agents..." />
-      ) : error ? (
-        <ErrorAlert message={error} onRetry={refresh} />
-      ) : visibleAgents.length === 0 ? (
-        <EmptyState
-          title="No agents yet"
-          description="Create a business assistant, configure its behavior, then test it against this business’s knowledge."
-          action={canManage ? <Button onClick={() => openForm(null)}>Create agent</Button> : undefined}
-        />
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]">
-          <section className="space-y-3">
+      <div className="border-b border-slate-200">
+        <nav className="-mb-px flex gap-6 overflow-x-auto" role="tablist" aria-label="AI Agent sections">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => selectTab(item.id)}
+              className={`shrink-0 border-b-2 px-1 pb-3 text-sm font-medium transition ${
+                tab === item.id
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      <div role="tabpanel" hidden={tab !== 'agents'}>
+        {loading ? (
+          <Spinner label="Loading agents..." />
+        ) : error ? (
+          <ErrorAlert message={error} onRetry={refresh} />
+        ) : visibleAgents.length === 0 ? (
+          <EmptyState
+            title="No agents yet"
+            description="Create a business assistant, configure its behavior, then test it against this business’s knowledge."
+            action={canManage ? <Button onClick={() => openForm(null)}>Create agent</Button> : undefined}
+          />
+        ) : (
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-slate-900">Your agents</h2>
               {canManage && <Button onClick={() => openForm(null)}>Create agent</Button>}
             </div>
-            {visibleAgents.map((agent) => (
-              <Card
-                key={agent.agent_id}
-                className={`cursor-pointer transition ${
-                  selectedId === agent.agent_id ? 'border-indigo-300 ring-2 ring-indigo-100' : 'hover:border-slate-300'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(agent.agent_id)}
-                  className="w-full text-left"
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {visibleAgents.map((agent) => (
+                <Card
+                  key={agent.agent_id}
+                  className={`transition ${
+                    selectedId === agent.agent_id ? 'border-indigo-300 ring-2 ring-indigo-100' : 'hover:border-slate-300'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-slate-900">{agent.name}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                      agent.status === 'active'
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}>
-                      {agent.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">{agent.agent_type} · Created {formatDate(agent.created_at)}</p>
-                  {agent.description && <p className="mt-2 line-clamp-2 text-sm text-slate-600">{agent.description}</p>}
-                </button>
-                {canManage && (
-                  <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => openForm(agent)}
-                      className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === agent.agent_id}
-                      onClick={() => toggleStatus(agent)}
-                      className="text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
-                    >
-                      {agent.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(busyId)}
-                      onClick={() => {
-                        setDeleteBusinessId(activeBusinessId);
-                        setToDelete(agent);
-                      }}
-                      className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                )}
-              </Card>
-            ))}
-          </section>
-
-          <section className="space-y-4">
-            {selected ? (
-              <>
-                <Card>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-lg font-semibold text-slate-900">{selected.name}</h2>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {selected.personality} · {selected.language} · {selected.response_length} responses
-                      </p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(agent.agent_id)}
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{agent.name}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        agent.status === 'active'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {agent.status}
+                      </span>
                     </div>
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
-                      {selected.model}
-                    </span>
-                  </div>
-                  <p className="mt-4 whitespace-pre-wrap text-sm text-slate-700">{selected.instructions}</p>
+                    <p className="mt-1 text-xs text-slate-500">{agent.agent_type} · Created {formatDate(agent.created_at)}</p>
+                    {agent.description && <p className="mt-2 line-clamp-2 text-sm text-slate-600">{agent.description}</p>}
+                  </button>
+                  {canManage && (
+                    <div className="mt-3 flex flex-wrap gap-3 border-t border-slate-100 pt-3">
+                      <button type="button" onClick={() => openForm(agent)} className="text-xs font-medium text-indigo-600 hover:text-indigo-700">
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === agent.agent_id}
+                        onClick={() => toggleStatus(agent)}
+                        className="text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
+                      >
+                        {agent.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyId)}
+                        onClick={() => {
+                          setDeleteBusinessId(activeBusinessId);
+                          setToDelete(agent);
+                        }}
+                        className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
                 </Card>
-                {selected.status === 'active' ? (
-                  <AgentPlayground
-                    key={`${activeBusinessId}-${selected.agent_id}`}
-                    businessId={activeBusinessId}
-                    agent={selected}
-                  />
-                ) : (
-                  <Notice type="warning">Activate this agent before testing it in the playground.</Notice>
-                )}
-              </>
-            ) : (
-              <Card><p className="text-sm text-slate-500">Select an agent to view its configuration and playground.</p></Card>
+              ))}
+            </div>
+            {selected && (
+              <Card>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900">{selected.name}</h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {selected.personality} · {selected.language} · {selected.response_length} responses
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
+                    {selected.model}
+                  </span>
+                </div>
+                <p className="mt-4 whitespace-pre-wrap text-sm text-slate-700">{selected.instructions}</p>
+              </Card>
             )}
-          </section>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
+
+      <div role="tabpanel" hidden={tab !== 'knowledge'}>
+        {selected ? (
+          <Card className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">{selected.name} knowledge access</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {selected.knowledge_scope === 'selected'
+                  ? `This agent can search ${selectedSources.length} selected source${selectedSources.length === 1 ? '' : 's'} only.`
+                  : 'This agent can search the whole business Knowledge Base.'}
+              </p>
+            </div>
+            {selected.knowledge_scope === 'selected' && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[
+                  ['Documents', 'document'],
+                  ['Business information', 'knowledge'],
+                ].map(([label, type]) => {
+                  const count = selectedSources.filter((source) => source.source_type === type).length;
+                  return (
+                    <div key={type} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+                      <p className="text-sm font-medium text-slate-800">{label}</p>
+                      <p className="mt-1 text-2xl font-semibold text-indigo-700">{count}</p>
+                      <p className="text-xs text-slate-500">selected</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {canManage && <Button onClick={() => openForm(selected)}>Edit knowledge access</Button>}
+          </Card>
+        ) : (
+          <Card><p className="text-sm text-slate-500">Choose an agent in the Agents section to review its knowledge access.</p></Card>
+        )}
+      </div>
+
+      <div role="tabpanel" hidden={tab !== 'playground'}>
+        {tab === 'playground' && (
+          selected ? (
+            selected.status === 'active' ? (
+              <AgentPlayground
+                key={`${activeBusinessId}-${selected.agent_id}`}
+                businessId={activeBusinessId}
+                agent={selected}
+              />
+            ) : (
+              <Notice type="warning">Activate this agent before testing it in the playground.</Notice>
+            )
+          ) : (
+            <Card><p className="text-sm text-slate-500">Choose an agent in the Agents section to open its RAG playground.</p></Card>
+          )
+        )}
+      </div>
 
       {formAgent !== undefined && formBusinessId === activeBusinessId && (
         <AgentConfigModal

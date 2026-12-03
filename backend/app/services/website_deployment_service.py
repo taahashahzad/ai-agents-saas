@@ -4,8 +4,6 @@ from datetime import datetime, timezone
 from google.cloud.firestore import Client, FieldFilter
 
 from app.core.errors import NotFoundError
-from app.core.security import AuthenticatedUser
-from app.schemas.business import BusinessRole
 from app.schemas.website_deployment import (
     DeploymentStatus,
     WebsiteDeploymentCreate,
@@ -117,33 +115,32 @@ def delete_agent_deployments(db: Client, business_id: str, agent_id: str) -> Non
         batch.commit()
 
 
-def public_deployment(db: Client, deployment_id: str) -> dict:
-    """Resolve public deployment data without returning private agent configuration."""
+def public_deployment(db: Client, deployment_id: str, transaction=None) -> dict:
+    """Load fresh deployment, business and agent data for each authorization."""
     if not BUSINESS_ID_RE.fullmatch(deployment_id):
         raise NotFoundError("Website deployment not found.", code="deployment_not_found")
     ref = db.collection(DEPLOYMENTS).document(deployment_id)
-    snap = ref.get()
+    snap = ref.get(transaction=transaction)
     deployment = snap.to_dict() if snap.exists else None
     if not deployment or not BUSINESS_ID_RE.fullmatch(deployment.get("business_id", "")):
         raise NotFoundError("Website deployment not found.", code="deployment_not_found")
     business_id = deployment["business_id"]
-    business = db.collection("businesses").document(business_id).get()
-    if not business.exists:
+    agent_id = deployment["agent_id"]
+    if not BUSINESS_ID_RE.fullmatch(agent_id):
+        raise NotFoundError("Agent not found.", code="agent_not_found")
+    business_ref = db.collection("businesses").document(business_id)
+    agent_ref = business_ref.collection("agents").document(agent_id)
+    refs = [business_ref, agent_ref]
+    snapshots = db.get_all(refs, transaction=transaction) if transaction else db.get_all(refs)
+    records = {snapshot.reference.path: snapshot.to_dict() for snapshot in snapshots}
+    business, agent = records.get(business_ref.path), records.get(agent_ref.path)
+    if not business:
         raise NotFoundError("Website deployment not found.", code="deployment_not_found")
-    ctx = _public_context(business)
-    _, agent = agent_service.load_agent(db, ctx, deployment["agent_id"])
+    if not agent or agent.get("business_id") != business_id or agent.get("agent_id") != agent_id:
+        raise NotFoundError("Agent not found.", code="agent_not_found")
     return {
         "business_id": business_id,
-        "business": business.to_dict() or {},
+        "business": business,
         "deployment": deployment,
         "agent": agent,
     }
-
-
-def _public_context(business_snapshot):
-    return BusinessContext(
-        user=AuthenticatedUser(uid="website-widget", email=None),
-        business_id=business_snapshot.id,
-        business=business_snapshot.to_dict() or {},
-        role=BusinessRole.member,
-    )

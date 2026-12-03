@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '../Button';
 import ErrorAlert from '../ErrorAlert';
 import Input from '../Input';
 import Modal from '../Modal';
 import Select from '../Select';
+import Spinner from '../Spinner';
 import Textarea from '../Textarea';
 import { createAgent, updateAgent } from '../../services/agentService';
+import { listDocuments } from '../../services/documentService';
+import { listEntries } from '../../services/knowledgeService';
 import { getErrorMessage } from '../../utils/errors';
 
 const TYPE_SUGGESTIONS = [
@@ -16,6 +19,17 @@ const TYPE_SUGGESTIONS = [
   'Clinic Information Assistant',
   'School Information Assistant',
 ];
+
+async function loadAllPages(fetchPage, signal) {
+  const items = [];
+  let cursor;
+  do {
+    const page = await fetchPage(cursor, signal);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor && !signal.aborted);
+  return items;
+}
 
 export default function AgentConfigModal({ businessId, agent, onClose, onSaved }) {
   const [values, setValues] = useState({
@@ -29,13 +43,89 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
     model: agent?.model || 'default',
     temperature: String(agent?.temperature ?? 0.2),
     response_length: agent?.response_length || 'standard',
+    knowledge_scope: agent?.knowledge_scope || 'all',
+    knowledge_sources: agent?.knowledge_sources || [],
   });
+  const [sources, setSources] = useState([]);
+  const [loadingSources, setLoadingSources] = useState(true);
+  const [sourceError, setSourceError] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const fetchDocuments = (cursor, signal) => listDocuments(businessId, { limit: 100, cursor, signal });
+    const fetchEntries = (cursor, signal) => listEntries(businessId, { limit: 100, cursor, signal });
+
+    Promise.all([
+      loadAllPages(fetchDocuments, controller.signal),
+      loadAllPages(fetchEntries, controller.signal),
+    ])
+      .then(([documents, entries]) => {
+        if (controller.signal.aborted) return;
+        const availableSources = [
+          ...documents.map((document) => ({
+            source_type: 'document',
+            source_id: document.document_id,
+            label: document.original_filename || document.filename,
+            status: document.indexing_status || 'pending',
+          })),
+          ...entries.map((entry) => ({
+            source_type: 'knowledge',
+            source_id: entry.entry_id,
+            label: entry.title,
+            status: entry.indexing_status || 'pending',
+          })),
+        ];
+        const availableKeys = new Set(
+          availableSources.map((source) => `${source.source_type}:${source.source_id}`)
+        );
+        setSources(availableSources);
+        setValues((current) => ({
+          ...current,
+          knowledge_sources: current.knowledge_sources.filter((source) => (
+            availableKeys.has(`${source.source_type}:${source.source_id}`)
+          )),
+        }));
+        setSourceError('');
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSourceError(getErrorMessage(err, 'Could not load this business’s knowledge sources.'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSources(false);
+      });
+
+    return () => controller.abort();
+  }, [businessId]);
+
+  const toggleSource = (source, checked) => {
+    setValues((current) => {
+      const currentSources = current.knowledge_sources || [];
+      return {
+        ...current,
+        knowledge_sources: checked
+          ? [...currentSources, { source_type: source.source_type, source_id: source.source_id }]
+          : currentSources.filter((item) => (
+            item.source_type !== source.source_type || item.source_id !== source.source_id
+          )),
+      };
+    });
+  };
+
   const submit = async (event) => {
     event.preventDefault();
+    if (values.knowledge_scope === 'selected' && values.knowledge_sources.length === 0) {
+      setError('Select at least one source, or choose the whole Knowledge Base.');
+      return;
+    }
+    if (values.knowledge_scope === 'selected' && sourceError) {
+      setError(sourceError);
+      return;
+    }
     setSaving(true);
     setError('');
     const payload = {
@@ -58,6 +148,11 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
   if (agent?.model && agent.model !== 'default') {
     modelOptions.push({ value: agent.model, label: `Current approved model (${agent.model})` });
   }
+  const selectedSourceKeys = new Set(
+    values.knowledge_sources.map((source) => `${source.source_type}:${source.source_id}`)
+  );
+  const documentSources = sources.filter((source) => source.source_type === 'document');
+  const infoSources = sources.filter((source) => source.source_type === 'knowledge');
 
   return (
     <Modal
@@ -172,9 +267,108 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
             ]}
           />
         </div>
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Knowledge access</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Choose whether this agent can search everything or only the sources selected below.
+            </p>
+          </div>
+          <label className="flex cursor-pointer gap-3 rounded-lg border border-slate-200 bg-white p-3">
+            <input
+              type="radio"
+              name="agent-knowledge-scope"
+              value="all"
+              checked={values.knowledge_scope === 'all'}
+              onChange={set('knowledge_scope')}
+              className="mt-0.5 accent-indigo-600"
+            />
+            <span>
+              <span className="block text-sm font-medium text-slate-800">Whole Knowledge Base</span>
+              <span className="mt-0.5 block text-xs text-slate-500">
+                Use all documents and business information for this business.
+              </span>
+            </span>
+          </label>
+          <label className="flex cursor-pointer gap-3 rounded-lg border border-slate-200 bg-white p-3">
+            <input
+              type="radio"
+              name="agent-knowledge-scope"
+              value="selected"
+              checked={values.knowledge_scope === 'selected'}
+              onChange={set('knowledge_scope')}
+              className="mt-0.5 accent-indigo-600"
+            />
+            <span>
+              <span className="block text-sm font-medium text-slate-800">Selected sources only</span>
+              <span className="mt-0.5 block text-xs text-slate-500">
+                Search only the documents and business information checked below.
+              </span>
+            </span>
+          </label>
+
+          {values.knowledge_scope === 'selected' && (
+            <div className="space-y-3">
+              <ErrorAlert message={sourceError} />
+              {loadingSources ? (
+                <Spinner label="Loading knowledge sources..." />
+              ) : sources.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
+                  No documents or business information are available yet.
+                </p>
+              ) : (
+                <>
+                  {[
+                    { title: 'Documents', items: documentSources },
+                    { title: 'Business information', items: infoSources },
+                  ].map(({ title, items }) => (
+                    <fieldset key={title} className="rounded-lg border border-slate-200 bg-white p-3">
+                      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        {title} ({items.length})
+                      </legend>
+                      {items.length ? (
+                        <div className="max-h-40 space-y-2 overflow-y-auto">
+                          {items.map((source) => {
+                            const key = `${source.source_type}:${source.source_id}`;
+                            return (
+                              <label key={key} className="flex cursor-pointer items-start gap-2 text-sm">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedSourceKeys.has(key)}
+                                  onChange={(event) => toggleSource(source, event.target.checked)}
+                                  className="mt-0.5 accent-indigo-600"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-slate-800">{source.label}</span>
+                                  <span className="block text-xs text-slate-400">Index: {source.status}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-400">No {title.toLowerCase()} available.</p>
+                      )}
+                    </fieldset>
+                  ))}
+                  <p className="text-xs text-slate-500">
+                    Selected {values.knowledge_sources.length} source{values.knowledge_sources.length === 1 ? '' : 's'}.
+                    Sources must be indexed before they can be used to answer questions.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+        </section>
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" loading={saving}>{agent ? 'Save changes' : 'Create agent'}</Button>
+          <Button
+            type="submit"
+            loading={saving}
+            disabled={values.knowledge_scope === 'selected' && loadingSources}
+          >
+            {agent ? 'Save changes' : 'Create agent'}
+          </Button>
         </div>
       </form>
     </Modal>

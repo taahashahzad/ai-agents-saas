@@ -18,6 +18,7 @@ from app.dependencies.db import get_db
 from app.schemas.business import BusinessRole
 from app.services import membership_service
 from app.services.membership_service import BusinessContext
+from app.services.observability import context as telemetry
 
 
 def get_business_membership(
@@ -26,7 +27,10 @@ def get_business_membership(
     db: Client = Depends(get_db),
 ) -> BusinessContext:
     """Token -> UID -> membership doc. 404 if the caller is not a member."""
-    return membership_service.load_context(db, user, business_id)
+    with telemetry.stage("business_configuration"):
+        ctx = membership_service.load_context(db, user, business_id)
+    telemetry.bind(db=db, business_id=ctx.business_id)
+    return ctx
 
 
 def require_permission(permission: Permission):

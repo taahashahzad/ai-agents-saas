@@ -60,7 +60,17 @@ export const ENDPOINTS = {
     `${API_PREFIX}/businesses/${enc(businessId)}/agents/${enc(agentId)}/conversations`, // GET
   conversation: (businessId, conversationId) =>
     `${API_PREFIX}/businesses/${enc(businessId)}/conversations/${enc(conversationId)}`, // GET, DELETE
-
+  websiteDeployments: (businessId) =>
+    `${API_PREFIX}/businesses/${enc(businessId)}/website-deployments`,
+  websiteDeployment: (businessId, deploymentId) =>
+    `${API_PREFIX}/businesses/${enc(businessId)}/website-deployments/${enc(deploymentId)}`,
+  websiteDeploymentStatus: (businessId, deploymentId) =>
+    `${API_PREFIX}/businesses/${enc(businessId)}/website-deployments/${enc(deploymentId)}/status`,
+  publicWidgetSession: (deploymentId) =>
+    `${API_PREFIX}/public/widget/${enc(deploymentId)}/sessions`,
+  publicWidgetChat: `${API_PREFIX}/public/widget/chat`,
+  websiteOperations: (businessId, category) =>
+    `${API_PREFIX}/businesses/${encodeURIComponent(businessId)}/website-deployments/operations/${encodeURIComponent(category)}`,
   // Invitations addressed to the signed-in user
   myInvitations: `${API_PREFIX}/invitations`, // GET
   acceptInvitation: (id) => `${API_PREFIX}/invitations/${enc(id)}/accept`, // POST

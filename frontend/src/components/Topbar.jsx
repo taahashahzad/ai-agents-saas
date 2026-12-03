@@ -46,6 +46,11 @@ export default function Topbar({ onMenuClick }) {
       </div>
 
       <div className="flex items-center gap-3">
+        {profile?.platform_role === 'system_admin' && (
+          <Link to="/admin" className="rounded-lg px-2 py-1 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+            Platform admin
+          </Link>
+        )}
         <Link to="/profile" className="flex items-center gap-3 rounded-lg hover:opacity-90">
           <div className="hidden text-right sm:block">
             <p className="text-sm font-medium text-slate-900">{name}</p>

@@ -53,13 +53,15 @@ def run_agent(
     message: str,
     history: list[dict[str, str]],
     rag: RagService,
+    *,
+    agent: AgentOut | None = None,
 ) -> RagQueryOut:
     require_active_business(ctx)
     def validate_agent(state: AgentGraphState) -> dict:
-        agent = agent_service.get_agent(db, ctx, state["agent_id"])
-        if agent.status != AgentStatus.active:
+        current = agent or agent_service.get_agent(db, ctx, state["agent_id"])
+        if current.status != AgentStatus.active:
             raise ConflictError("This agent is inactive.", code="agent_inactive")
-        return {"agent": agent}
+        return {"agent": current}
 
     def retrieve_knowledge(state: AgentGraphState) -> dict:
         agent = state["agent"]

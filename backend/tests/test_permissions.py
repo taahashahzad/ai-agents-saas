@@ -11,8 +11,9 @@ P = Permission
 @pytest.mark.parametrize("role,allowed", [
     (R.owner, set(Permission)),
     (R.admin, {P.BUSINESS_VIEW, P.BUSINESS_EDIT, P.MEMBERS_VIEW, P.MEMBERS_REMOVE, P.INVITATIONS_VIEW,
-               P.INVITATIONS_CREATE, P.DOCUMENTS_MANAGE, P.AGENTS_MANAGE}),
-    (R.member, {P.BUSINESS_VIEW}),
+               P.INVITATIONS_CREATE, P.DOCUMENTS_VIEW, P.DOCUMENTS_MANAGE, P.KNOWLEDGE_VIEW,
+               P.KNOWLEDGE_MANAGE, P.AGENTS_MANAGE}),
+    (R.member, {P.BUSINESS_VIEW, P.DOCUMENTS_VIEW, P.KNOWLEDGE_VIEW}),
 ])
 def test_permission_matrix(role, allowed):
     for perm in Permission:

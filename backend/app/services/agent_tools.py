@@ -1,5 +1,5 @@
 """A small registry of explicitly approved, read-only business agent tools."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from pydantic import BaseModel, Field
@@ -28,6 +28,43 @@ class RegisteredAgentTool:
             raise ForbiddenError("This agent tool is not permitted for this business user.")
         payload = self.input_schema.model_validate(values)
         return self.execute(payload)
+
+
+@dataclass(frozen=True)
+class ToolOption:
+    key: str
+    label: str
+    price: str
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    answer: str
+    details: dict | None = None
+    options: list[ToolOption] = field(default_factory=list)
+    choice_line: int | None = None
+
+
+@dataclass(frozen=True)
+class WidgetTool:
+    name: str
+    description: str
+    schema: type[BaseModel]
+    prepare: Callable
+    commit: Callable | None = None
+    success_label: str = ""
+    receipt_status: str = "confirmed"
+    explicit_intent: str = ""
+    choice_tool: str | None = None
+    follow_up: Callable | None = None
+
+    def definition(self) -> dict:
+        return {"type": "function", "function": {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.schema.model_json_schema(),
+        }}
 
 
 def build_agent_tool_registry(
