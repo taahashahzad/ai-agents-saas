@@ -58,6 +58,7 @@ class WidgetTool:
     explicit_intent: str = ""
     choice_tool: str | None = None
     follow_up: Callable | None = None
+    success_note: str = ""
 
     def definition(self) -> dict:
         return {"type": "function", "function": {

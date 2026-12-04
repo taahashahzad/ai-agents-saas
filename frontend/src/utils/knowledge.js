@@ -80,7 +80,6 @@ const GENERIC_SUGGESTIONS = ['hours', 'services', 'policies', 'faq', 'contact', 
 const TYPE_SUGGESTIONS = {
   restaurant: ['hours', 'menu', 'delivery', 'payments', 'faq'],
   clinic: ['hours', 'services', 'doctors', 'appointments', 'faq'],
-  school: ['hours', 'admissions', 'fees', 'attendance', 'faq'],
 };
 
 export function categorySuggestions(businessType) {

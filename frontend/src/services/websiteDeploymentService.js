@@ -38,7 +38,28 @@ export async function saveOperations(businessId, category, settings) {
   return data;
 }
 
+function doctorScheduleUrl(businessId, doctorId) {
+  return ENDPOINTS.websiteOperations(businessId, 'clinic') + '/doctors/' + encodeURIComponent(doctorId) + '/schedule';
+}
+
+export async function getDoctorSchedule(businessId, doctorId) {
+  const { data } = await api.get(doctorScheduleUrl(businessId, doctorId));
+  return data;
+}
+
+export async function updateDoctorSlot(businessId, doctorId, payload) {
+  await api.patch(doctorScheduleUrl(businessId, doctorId), payload);
+}
+
 export async function listOperationsActions(businessId, category) {
   const { data } = await api.get(ENDPOINTS.websiteOperations(businessId, category) + '/actions');
   return data;
+}
+
+export async function confirmClinicRequest(businessId, actionId) {
+  await api.patch(ENDPOINTS.websiteOperations(businessId, 'clinic') + '/actions/' + encodeURIComponent(actionId) + '/confirm');
+}
+
+export async function deleteOperationsAction(businessId, category, actionId) {
+  await api.delete(ENDPOINTS.websiteOperations(businessId, category) + '/actions/' + encodeURIComponent(actionId));
 }

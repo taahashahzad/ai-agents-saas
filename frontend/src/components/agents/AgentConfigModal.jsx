@@ -17,7 +17,6 @@ const TYPE_SUGGESTIONS = [
   'Customer Support Agent',
   'Sales Assistant',
   'Clinic Information Assistant',
-  'School Information Assistant',
 ];
 
 async function loadAllPages(fetchPage, signal) {

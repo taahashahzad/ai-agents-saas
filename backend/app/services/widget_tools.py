@@ -1,7 +1,9 @@
 """Select, stage and confirm tools in a server-owned website conversation."""
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import re
 from time import perf_counter
 from uuid import uuid4
 
@@ -11,6 +13,12 @@ from app.services import conversation_service, restaurant_actions, scheduled_boo
 from app.services.agent_tools import ToolResult
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ContactReply:
+    field: str
+    value: str
 
 
 def get_registry(db, business_id, business, transaction=None):
@@ -29,6 +37,23 @@ def receipt_category(receipt):
     if receipt.get("kind") in {"prepare_order", "prepare_reservation"}:
         return "restaurant"
     return None
+
+
+def _contact(draft):
+    if draft.contact_number is None or draft.notes is None:
+        return None
+    return {"contact_number": draft.contact_number, "notes": draft.notes}
+
+
+def _with_contact(summary, contact):
+    return f"{summary}\n\nContact number: {contact['contact_number']}\n\nAdditional details: {contact['notes'] or 'None'}"
+
+
+def _receipt_reply(label, summary, contact, reference, note=""):
+    answer = f"**{label}**\n\n{_with_contact(summary, contact)}"
+    if note:
+        answer += f"\n\n{note}"
+    return f"{answer}\n\nReference: `{reference}`"
 
 
 def _same_state(ref, previous, transaction):
@@ -59,9 +84,17 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
         return None, ToolResult("That action isn't available here.")
     started = perf_counter()
     try:
-        data = json.loads(arguments) if isinstance(arguments, str) else arguments
+        if isinstance(arguments, ContactReply):
+            data = {arguments.field: arguments.value}
+        else:
+            data = json.loads(arguments) if isinstance(arguments, str) else arguments
         if not isinstance(data, dict):
             raise ValueError("Tool input must be an object")
+        if tool.commit and not isinstance(arguments, ContactReply):
+            data = {**data}
+            data.pop("contact_number", None)
+            if not previous or previous.get("tool") != name or previous.get("awaiting_contact") != "notes":
+                data.pop("notes", None)
         if tool.commit and previous and previous.get("tool") == name:
             saved = previous["draft"]
             data = {**saved, **{key: value for key, value in data.items() if value is not None}}
@@ -71,6 +104,17 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
         except ConflictError as exc:
             result = ToolResult(exc.message)
         state = {"tool": name, "draft": draft.model_dump(mode="json")} if tool.commit else None
+        if tool.commit and result.details is not None:
+            contact = _contact(draft)
+            if contact is None:
+                if draft.contact_number is None:
+                    state["awaiting_contact"] = "contact_number"
+                    result = ToolResult("What contact number should we use for this request?")
+                else:
+                    state["awaiting_contact"] = "notes"
+                    result = ToolResult("Any additional details for this request? Reply \"none\" if there are no notes. Please share logistics only.")
+            else:
+                result = ToolResult(_with_contact(result.answer, contact), details={**result.details, **contact})
         if result.options:
             choice_line = result.choice_line
             if tool.choice_tool:
@@ -100,6 +144,25 @@ def preview_tool(db, ctx, previous, settings, registry, name, arguments):
     return answer, state
 
 
+def _contact_reply(field, text):
+    text = text.strip()
+    if field == "contact_number":
+        phone = re.sub(
+            r"^(?:my (?:contact |phone )?number is|phone(?: number)?\s*:|contact(?: number)?\s*:)\s*",
+            "", text, flags=re.I,
+        )
+        if re.fullmatch(r"\+?[0-9(). -]+", phone) and 7 <= sum(c.isdigit() for c in phone) <= 15:
+            return ContactReply(field, phone)
+    if field == "notes":
+        if re.fullmatch(r"(?:no|none|no notes|nothing|nothing else|no thanks|no thank you)[.!]?", text, flags=re.I):
+            return ContactReply(field, "")
+        if 0 < len(text) <= 500 and not re.match(
+            r"^(?:(?:cancel|confirm|change|start over|actually)\b|(?:yes|ok(?:ay)?)[.!]?$)", text, flags=re.I
+        ):
+            return ContactReply(field, text)
+    return None
+
+
 def resolve_follow_up(settings, registry, state, text, choice_id=None):
     state = state or {}
     tool = registry.get(state.get("tool"))
@@ -107,6 +170,10 @@ def resolve_follow_up(settings, registry, state, text, choice_id=None):
     if choice_id and (not selected or not tool or not tool.follow_up or not tool.commit):
         raise ConflictError("This option is no longer available. Ask to see the current choices.",
                             code="widget_choice_expired")
+    if tool and tool.commit and not choice_id:
+        contact = _contact_reply(state.get("awaiting_contact"), text)
+        if contact is not None:
+            return tool.name, contact
     if tool and tool.follow_up and tool.commit:
         arguments = tool.follow_up(settings, state, text, selected)
         if arguments is not None:
@@ -132,9 +199,11 @@ def run_tool(db, ctx, ref, previous, settings, registry, name, arguments):
 
     transactions.run_in_transaction(db, stage)
     if proposal:
-        return "Review the details and confirm to continue.", {
-            "id": proposal["id"], "summary": proposal["summary"],
-        }, []
+        message = (
+            "Review the details and send your request to the clinic for confirmation."
+            if registry[name].receipt_status == "pending" else "Review the details and confirm to continue."
+        )
+        return message, {"id": proposal["id"], "summary": proposal["summary"]}, []
     options = [
         {"id": saved["id"], "label": option.label, "price": option.price, "description": option.description}
         for saved, option in zip(state.get("options", []), result.options)
@@ -155,6 +224,8 @@ def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
                     receipt_category(receipt)) == (
                         ctx.business_id, ref.id, session["deployment_id"], business.get("business_type"),
                     ):
+                if receipt.get("confirmed_at") and receipt.get("kind") == "prepare_clinic_appointment":
+                    return _receipt_reply("Clinic appointment confirmed", receipt["summary"], receipt["details"], confirmation_id)
                 return receipt["answer"]
             raise ConflictError("This confirmation is no longer available.")
         current = ref.get(transaction=transaction).to_dict()
@@ -169,14 +240,18 @@ def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
         if tool is None or tool.commit is None:
             raise ConflictError("This action is no longer available.")
         draft = tool.schema.model_validate(state["draft"])
-        details, summary = tool.commit(db, ctx.business_id, settings, draft, proposal, transaction)
-        answer = f"**{tool.success_label}**\n\n{summary}\n\nReference: `{confirmation_id}`"
+        contact = _contact(draft)
+        if contact is None or any(proposal["details"].get(key) != value for key, value in contact.items()):
+            raise ConflictError("Please provide a contact number and answer the additional details question before confirming.")
+        original_details = {key: value for key, value in proposal["details"].items() if key not in contact}
+        details, summary = tool.commit(db, ctx.business_id, settings, draft, {**proposal, "details": original_details}, transaction)
+        answer = _receipt_reply(tool.success_label, summary, contact, confirmation_id, tool.success_note)
         transaction.set(receipt_ref, {
             "id": confirmation_id, "kind": tool.name,
             "business_id": ctx.business_id, "conversation_id": ref.id,
             "business_type": business["business_type"],
-            "deployment_id": session["deployment_id"], "details": details, "answer": answer,
-            "status": tool.receipt_status,
+            "deployment_id": session["deployment_id"], "details": {**details, **contact}, "answer": answer,
+            "status": tool.receipt_status, "summary": summary,
             "created_at": datetime.now(timezone.utc),
         })
         transaction.update(ref, {"tool_state": None})

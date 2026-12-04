@@ -16,6 +16,7 @@ from app.schemas.business import (
     BusinessRole,
     BusinessStatus,
     BusinessUpdate,
+    SUPPORTED_BUSINESS_TYPES,
 )
 
 from app.services.membership_service import BusinessContext
@@ -77,7 +78,8 @@ def list_businesses(db: Client, user: AuthenticatedUser) -> list[BusinessOut]:
         if not snap.exists:
             continue
         data = snap.to_dict()
-        if data.get("status") == BusinessStatus.archived.value:
+        if (data.get("status") == BusinessStatus.archived.value
+                or data.get("business_type") not in SUPPORTED_BUSINESS_TYPES):
             continue
         results.append(_out(snap.id, data, roles[snap.id]))
     results.sort(key=lambda b: b.created_at, reverse=True)

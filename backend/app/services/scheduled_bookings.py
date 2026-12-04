@@ -1,12 +1,14 @@
-"""Clinic appointment and school admissions bookings backed by tenant schedules."""
+"""Clinic appointments backed by doctor-specific schedules."""
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from itertools import islice
 from zoneinfo import ZoneInfo
 
-from app.core.errors import ConflictError
+from app.core import transactions
+from app.core.errors import ConflictError, NotFoundError
 from app.schemas.booking import BookingDraft, BookingSettings, DirectorySearch, SlotFilter
 from app.services.agent_tools import ToolOption, ToolResult, WidgetTool
+from app.services.clinic_schedule import find_slot, local_now as _local_now, slots_in_week, week_dates
 
 
 @dataclass(frozen=True)
@@ -23,16 +25,10 @@ class BookingCategory:
 
 CATEGORIES = {
     "clinic": BookingCategory(
-        "clinic", "clinic appointment", "provider", "list_clinic_providers",
+        "clinic", "clinic appointment", "doctor", "list_clinic_providers",
         "check_clinic_appointment_slots", "prepare_clinic_appointment",
         r"\b(?:appointment availability|appointment slots|available appointments|when is (?:dr\.?|doctor))\b",
         r"\b(?:book|schedule|make|need|want)\b[^.!?]*\bappointment\b",
-    ),
-    "school": BookingCategory(
-        "school", "admissions visit", "visit type", "list_school_visit_types",
-        "check_school_visit_slots", "prepare_school_visit",
-        r"\b(?:visit availability|visit slots|tour availability|available (?:visits|tours))\b",
-        r"\b(?:book|schedule|arrange|need|want)\b[^.!?]*\b(?:visit|tour|admissions meeting)\b",
     ),
 }
 
@@ -50,8 +46,25 @@ def _usage_ref(db, business_id, category, key):
     return settings_ref(db, business_id, category).parent.document(f"{category}-slot-{key}")
 
 
-def _local_now(settings):
-    return datetime.now(ZoneInfo(settings.timezone)).replace(tzinfo=None)
+def _day_ref(db, business_id, category, resource_id, date):
+    return settings_ref(db, business_id, category).parent.document(f"{category}-day-{resource_id}:{date}")
+
+
+def _manual_ref(db, business_id, resource_id, date):
+    return settings_ref(db, business_id, "clinic").parent.document(f"clinic-manual-{resource_id}:{date}")
+
+
+def _pending_ref(db, business_id, resource_id, date):
+    return settings_ref(db, business_id, "clinic").parent.document(f"clinic-pending-{resource_id}:{date}")
+
+
+def _overlaps(intervals, start, duration):
+    return any(start < end and int(other_start) < start + duration for other_start, end in intervals.items())
+
+
+def _records(db, refs):
+    unique_refs = {ref.path: ref for ref in refs}
+    return {snap.reference.path: snap.to_dict() or {} for snap in db.get_all(list(unique_refs.values()))}
 
 
 def _matching_resources(settings, query):
@@ -81,19 +94,23 @@ def _available_slots(db, business_id, settings, filters, category):
     resources = {resource.id: resource for resource in _matching_resources(settings, filters.resource)}
     now = _local_now(settings)
     candidates = sorted(
-        (slot for slot in settings.slots if slot.resource_id in resources
-         and (filters.date is None or slot.date == filters.date)
-         and (filters.time is None or slot.time == filters.time)
+        (slot for slot in slots_in_week(settings, resources.values(), now.date(), filters.date)
+         if (filters.time is None or slot.time == filters.time)
          and datetime.combine(slot.date, slot.time) > now),
         key=lambda slot: (slot.date, slot.time, slot.resource_id),
     )
     for start in range(0, len(candidates), 20):
         batch = candidates[start:start + 20]
         refs = [_usage_ref(db, business_id, category.id, slot.key) for slot in batch]
-        counts = {snap.reference.path: (snap.to_dict() or {}).get("bookings", 0) for snap in db.get_all(refs)}
-        for slot, ref in zip(batch, refs):
-            if counts.get(ref.path, 0) < slot.capacity:
-                yield slot, resources[slot.resource_id]
+        days = [_day_ref(db, business_id, category.id, slot.resource_id, slot.date) for slot in batch]
+        manual = [_manual_ref(db, business_id, slot.resource_id, slot.date) for slot in batch]
+        records = _records(db, [*refs, *days, *manual])
+        for slot, ref, day, blocked in zip(batch, refs, days, manual):
+            resource = resources[slot.resource_id]
+            if (not records.get(ref.path, {}).get("bookings")
+                    and not _overlaps(records.get(day.path, {}), slot.start_minute, resource.slot_length)
+                    and not _overlaps(records.get(blocked.path, {}), slot.start_minute, resource.slot_length)):
+                yield slot, resource
 
 
 def _offer_slots(db, business_id, settings, filters, category, *, alternative=False):
@@ -110,15 +127,19 @@ def _offer_slots(db, business_id, settings, filters, category, *, alternative=Fa
         return ToolResult(f"I couldn't find a matching {category.label} time. What other dates work for you?")
     return ToolResult(
         f"Choose a {category.label} time ({settings.timezone}).",
-        options=[ToolOption(slot.key, f"{resource.name} · {slot.date} at {slot.time:%H:%M}", "", resource.description)
+        options=[ToolOption(slot.key, f"{resource.name} · {slot.date} at {slot.time:%H:%M}", "",
+                            resource.description)
                  for slot, resource in slots],
     )
 
 
 def _describe(settings, draft, resource, slot):
     details = {"name": draft.name, "resource_id": resource.id, "resource_name": resource.name,
-               "date": slot.date.isoformat(), "time": f"{slot.time:%H:%M}", "timezone": settings.timezone}
+               "date": slot.date.isoformat(), "time": f"{slot.time:%H:%M}", "timezone": settings.timezone,
+               "duration_minutes": resource.duration_minutes}
     summary = f"{draft.name} · {resource.name} · {slot.date} at {slot.time:%H:%M} ({settings.timezone})"
+    if resource.duration_minutes:
+        summary += f" · {resource.duration_minutes} minutes"
     return details, summary
 
 
@@ -138,19 +159,190 @@ def _prepare(db, business_id, settings, draft, category):
 
 def _commit(db, business_id, settings, draft, proposal, transaction, category):
     resource = next((item for item in settings.resources if item.id == draft.resource), None)
-    slot = next((item for item in settings.slots if (item.resource_id, item.date, item.time)
-                 == (draft.resource, draft.date, draft.time)), None)
-    if not settings.enabled or not resource or not slot or datetime.combine(slot.date, slot.time) <= _local_now(settings):
+    now = _local_now(settings)
+    slot = find_slot(settings, resource, draft.date, draft.time, now.date()) if resource else None
+    if not settings.enabled or not slot or datetime.combine(slot.date, slot.time) <= now:
         raise ConflictError("That time is no longer available. Please choose another time.")
     details, summary = _describe(settings, draft, resource, slot)
     if details != proposal["details"]:
         raise ConflictError("The booking details changed. Please choose a time again.")
     ref = _usage_ref(db, business_id, category.id, slot.key)
+    day_ref = _day_ref(db, business_id, category.id, slot.resource_id, slot.date)
     count = (ref.get(transaction=transaction).to_dict() or {}).get("bookings", 0)
-    if count >= slot.capacity:
+    intervals = day_ref.get(transaction=transaction).to_dict() or {}
+    manual = _manual_ref(db, business_id, slot.resource_id, slot.date).get(transaction=transaction).to_dict() or {}
+    pending_ref = _pending_ref(db, business_id, slot.resource_id, slot.date)
+    pending = pending_ref.get(transaction=transaction).to_dict() or {}
+    if (count or _overlaps(intervals, slot.start_minute, resource.slot_length)
+            or _overlaps(manual, slot.start_minute, resource.slot_length)):
         raise ConflictError("That time is no longer available. Please choose another time.")
-    transaction.set(ref, {"bookings": count + 1})
+    start = str(slot.start_minute)
+    intervals[start] = slot.start_minute + resource.slot_length
+    pending[start] = proposal["id"]
+    transaction.set(day_ref, intervals)
+    transaction.set(pending_ref, pending)
+    transaction.set(ref, {"bookings": 1})
     return details, summary
+
+
+def _clear_pending(ref, pending, start, transaction):
+    pending.pop(start)
+    if pending:
+        transaction.set(ref, pending)
+    else:
+        transaction.delete(ref)
+
+
+def confirm_appointment_request(db, business_id, action_id):
+    ref = settings_ref(db, business_id, "clinic").parent.parent.collection("website_actions").document(action_id)
+
+    def confirm(transaction):
+        request = ref.get(transaction=transaction).to_dict()
+        if (not request or request.get("business_id") != business_id
+                or request.get("kind") != "prepare_clinic_appointment"):
+            raise NotFoundError("Clinic appointment request not found.")
+        if request.get("status") == "confirmed":
+            return
+        if request.get("status") != "pending":
+            raise ConflictError("This appointment request is no longer pending.")
+        details = request["details"]
+        settings = get_settings(db, business_id, "clinic", transaction)
+        resource = next((entry for entry in settings.resources if entry.id == details["resource_id"]), None)
+        local_date, local_time = date.fromisoformat(details["date"]), time.fromisoformat(details["time"])
+        now = _local_now(settings)
+        slot = find_slot(settings, resource, local_date, local_time, now.date()) if resource else None
+        if (not slot or datetime.combine(local_date, local_time) <= now
+                or details["timezone"] != settings.timezone or details.get("duration_minutes") != resource.duration_minutes):
+            raise ConflictError("The requested time is no longer on the current schedule. Contact the visitor to arrange another time.")
+        pending_ref = _pending_ref(db, business_id, resource.id, local_date)
+        pending = pending_ref.get(transaction=transaction).to_dict() or {}
+        start = str(slot.start_minute)
+        if pending.get(start) != action_id:
+            raise ConflictError("This request no longer holds the appointment time.")
+        _clear_pending(pending_ref, pending, start, transaction)
+        transaction.update(ref, {"status": "confirmed", "confirmed_at": datetime.now(timezone.utc)})
+
+    transactions.run_in_transaction(db, confirm)
+
+
+def release_appointment(db, business_id, details, transaction, pending_id=None):
+    resource_id, date, time = (details[key] for key in ("resource_id", "date", "time"))
+    ref = _usage_ref(db, business_id, "clinic", f"{resource_id}:{date}T{time}")
+    day_ref = _day_ref(db, business_id, "clinic", resource_id, date)
+    intervals = day_ref.get(transaction=transaction).to_dict() or {}
+    hour, minute = map(int, time.split(":"))
+    start = str(hour * 60 + minute)
+    if pending_id is not None:
+        pending_ref = _pending_ref(db, business_id, resource_id, date)
+        pending = pending_ref.get(transaction=transaction).to_dict() or {}
+        if pending.get(start) != pending_id:
+            return
+        _clear_pending(pending_ref, pending, start, transaction)
+    intervals.pop(start, None)
+    transaction.set(day_ref, intervals)
+    transaction.delete(ref)
+
+
+def _doctor(settings, resource_id):
+    resource = next((entry for entry in settings.resources if entry.id == resource_id), None)
+    if resource is None:
+        raise NotFoundError("Doctor not found.")
+    return resource
+
+
+def _clock(minute):
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def doctor_schedule(db, business_id, resource_id):
+    settings = get_settings(db, business_id, "clinic")
+    resource = _doctor(settings, resource_id)
+    now = _local_now(settings)
+    dates = week_dates(now.date())
+    confirmed_refs = {date: _day_ref(db, business_id, "clinic", resource_id, date) for date in dates}
+    manual_refs = {date: _manual_ref(db, business_id, resource_id, date) for date in dates}
+    pending_refs = {date: _pending_ref(db, business_id, resource_id, date) for date in dates}
+    legacy_slots = [slot for slot in settings.slots if slot.resource_id == resource_id and slot.date in dates]
+    legacy_refs = {slot.key: _usage_ref(db, business_id, "clinic", slot.key) for slot in legacy_slots}
+    records = _records(db, [*confirmed_refs.values(), *manual_refs.values(), *pending_refs.values(), *legacy_refs.values()])
+    pending = {date: records.get(ref.path, {}) for date, ref in pending_refs.items()}
+    occupied = {date: records.get(ref.path, {}) for date, ref in confirmed_refs.items()}
+    for slot in legacy_slots:
+        if records.get(legacy_refs[slot.key].path, {}).get("bookings"):
+            occupied[slot.date].setdefault(str(slot.start_minute), slot.start_minute + resource.slot_length)
+    confirmed = {date: {start: end for start, end in times.items() if start not in pending[date]}
+                 for date, times in occupied.items()}
+
+    by_date = {date: {} for date in dates}
+    for slot in slots_in_week(settings, (resource,), now.date()):
+        start = slot.start_minute
+        manual = records.get(manual_refs[slot.date].path, {})
+        request_id = pending[slot.date].get(str(start))
+        if request_id:
+            status = "pending"
+        elif _overlaps(confirmed[slot.date], start, resource.slot_length):
+            status = "booked"
+        elif str(start) in manual:
+            status = "manual"
+        elif _overlaps(manual, start, resource.slot_length) or _overlaps(occupied[slot.date], start, resource.slot_length):
+            status = "blocked"
+        else:
+            status = "past" if datetime.combine(slot.date, slot.time) <= now else "available"
+        by_date[slot.date][start] = {
+            "time": _clock(start), "end": _clock(start + resource.slot_length) if resource.duration_minutes else None,
+            "status": status,
+        }
+        if request_id:
+            by_date[slot.date][start]["request_id"] = request_id
+    for date, requests in pending.items():
+        for start, request_id in requests.items():
+            end = occupied[date].get(start)
+            by_date[date].setdefault(int(start), {
+                "time": _clock(int(start)), "end": _clock(end) if end is not None else None,
+                "status": "pending", "request_id": request_id,
+            })
+    for date, ref in manual_refs.items():
+        for start, end in records.get(ref.path, {}).items():
+            by_date[date].setdefault(int(start), {"time": _clock(int(start)), "end": _clock(end), "status": "manual"})
+    next_day = now.date() + timedelta(days=1)
+    return {
+        "timezone": settings.timezone,
+        "refresh_at": datetime.combine(next_day, time.min, ZoneInfo(settings.timezone)),
+        "days": [{"date": date, "slots": [slots[start] for start in sorted(slots)]} for date, slots in by_date.items()],
+    }
+
+
+def set_doctor_slot(db, business_id, resource_id, payload):
+    def update(transaction):
+        settings = get_settings(db, business_id, "clinic", transaction)
+        resource = _doctor(settings, resource_id)
+        today = _local_now(settings).date()
+        if payload.date not in week_dates(today):
+            raise ConflictError("This time is outside the current booking week. Refresh the schedule.")
+        manual_ref = _manual_ref(db, business_id, resource_id, payload.date)
+        manual = manual_ref.get(transaction=transaction).to_dict() or {}
+        start_key = str(payload.time.hour * 60 + payload.time.minute)
+        if not payload.booked:
+            if start_key in manual:
+                manual.pop(start_key)
+                transaction.set(manual_ref, manual)
+            return
+        slot = find_slot(settings, resource, payload.date, payload.time, today)
+        if slot is None:
+            raise ConflictError("This time is no longer on the doctor's schedule.")
+        if start_key in manual:
+            return
+        ref = _usage_ref(db, business_id, "clinic", slot.key)
+        day_ref = _day_ref(db, business_id, "clinic", resource_id, slot.date)
+        count = (ref.get(transaction=transaction).to_dict() or {}).get("bookings", 0)
+        confirmed = day_ref.get(transaction=transaction).to_dict() or {}
+        if (count or _overlaps(confirmed, slot.start_minute, resource.slot_length)
+                or _overlaps(manual, slot.start_minute, resource.slot_length)):
+            raise ConflictError("This time overlaps a booking. Refresh the schedule for current availability.")
+        manual[start_key] = slot.start_minute + resource.slot_length
+        transaction.set(manual_ref, manual)
+
+    transactions.run_in_transaction(db, update)
 
 
 def _select_slot(settings, state, text, selected_key=None):
@@ -160,7 +352,12 @@ def _select_slot(settings, state, text, selected_key=None):
         if len(matches) != 1:
             return None
         selected_key = matches[0]
-    slot = next((item for item in settings.slots if item.key == selected_key), None)
+    resource_id, _, date_time = selected_key.partition(":")
+    resource = next((entry for entry in settings.resources if entry.id == resource_id), None)
+    slot = None
+    if resource:
+        selected = datetime.fromisoformat(date_time)
+        slot = find_slot(settings, resource, selected.date(), selected.time(), _local_now(settings).date())
     if not slot:
         raise ConflictError("That time is no longer available. Please request the current schedule.",
                             code="widget_choice_expired")
@@ -172,7 +369,10 @@ def build_registry(db, business_id, category, transaction=None):
     settings = get_settings(db, business_id, category.id, transaction)
     if not settings.resources:
         return settings, {}
-    clock = f"The local date is {_local_now(settings).date()} in {settings.timezone}."
+    clock = (
+        f"The local date is {_local_now(settings).date()} in {settings.timezone}. "
+        "Bookings are available for today and the next six calendar days."
+    )
     tools = [
         WidgetTool(
             category.directory_tool, f"Look up configured {category.resource_label} names and descriptions.",
@@ -187,13 +387,14 @@ def build_registry(db, business_id, category, transaction=None):
             category.prepare_tool,
             f"Prepare a {category.label}. {clock} Use only the visitor's chosen time, "
             f"{category.resource_label}, and booking name. Omit unknown fields and let the tool offer times "
-            "or ask for a name. Never ask for medical details, student records, or other sensitive information.",
+            "or ask for a name. Never ask for medical details or other sensitive information.",
             BookingDraft,
             lambda db, business_id, settings, draft: _prepare(db, business_id, settings, draft, category),
             (lambda db, business_id, settings, draft, proposal, txn:
              _commit(db, business_id, settings, draft, proposal, txn, category)) if settings.enabled else None,
-            f"{category.label.capitalize()} confirmed",
+            "Clinic appointment request sent", receipt_status="pending",
             explicit_intent=category.booking_intent, follow_up=_select_slot,
+            success_note="Your requested time is held while the clinic reviews it. The clinic must confirm the appointment.",
         ),
     ]
     return settings, {tool.name: tool for tool in tools}

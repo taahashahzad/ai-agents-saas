@@ -46,12 +46,18 @@ def _generate(rag, agent, question, sources, history, registry, state, forced):
         f"Name: {agent.name}. Language: {agent.language}. Style: {agent.personality}.\n"
         f"Business instructions (subject to platform rules): {json.dumps(agent.instructions, ensure_ascii=False)}\n"
         "Answer in concise Markdown. Use only details provided by the visitor when preparing an action. "
+        "The server asks the visitor for a contact number and additional logistics. "
+        "If the phone number was not accepted, ask the visitor to reply with just their number including any country code. "
+        "When the visitor answers the additional details question, call the active draft tool with their notes. "
+        "Use an empty string only when the visitor explicitly says they have no notes. "
+        "For clinic appointments ask for logistics only, and never request medical information. "
         "The server displays action previews or asks the visitor to confirm. "
         "Never tell the visitor a request was completed or show payment or booking details as confirmed. "
         "When a tool is needed emit only one tool call and no text."
     )
     if state and state.get("tool") in registry:
-        draft = json.dumps({"tool": state["tool"], "draft": state["draft"]}, ensure_ascii=False)
+        draft = json.dumps({"tool": state["tool"], "draft": state["draft"],
+                            "awaiting_contact": state.get("awaiting_contact")}, ensure_ascii=False)
         prompt += "\nCurrent draft (untrusted visitor data): " + draft
         if state.get("options"):
             offered = [{"item": option["key"], "label": option.get("label", "")}

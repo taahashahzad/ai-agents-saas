@@ -7,7 +7,6 @@ import { effectiveRole, getBusinessRole } from '../utils/permissions';
 const TYPE_STYLES = {
   restaurant: 'bg-orange-50 text-orange-700',
   clinic: 'bg-emerald-50 text-emerald-700',
-  school: 'bg-sky-50 text-sky-700',
 };
 
 export default function BusinessCard({ business, active = false, isSystemAdmin = false }) {

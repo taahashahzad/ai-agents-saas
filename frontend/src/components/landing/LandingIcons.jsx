@@ -13,7 +13,6 @@
   layers: <><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></>,
   clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
   code: <path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-13-4 16"/>,
-  school: <><path d="m2 9 10-5 10 5-10 5-10-5Zm4 2v6a9 9 0 0 0 12 0v-6m4-2v7"/></>,
   food: <path d="M4 3v5a3 3 0 0 0 6 0V3M7 3v18m13 0V3a5 5 0 0 0-5 5v5h5"/>,
   clinic: <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>,
   bag: <><path d="M4 8h16l1 13H3L4 8Zm4 1V6a4 4 0 0 1 8 0v3"/></>,

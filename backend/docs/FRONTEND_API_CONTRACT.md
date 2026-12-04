@@ -271,9 +271,12 @@ Archived businesses cannot mutate deployments.
 | PATCH | `/businesses/{business_id}/website-deployments/{deployment_id}/status` | Activate/deactivate |
 | DELETE | `/businesses/{business_id}/website-deployments/{deployment_id}` | Delete deployment |
 | GET, PUT | `/businesses/{business_id}/website-deployments/operations/restaurant` | Read or replace the restaurant's tool settings |
-| GET | `/businesses/{business_id}/website-deployments/operations/restaurant/actions` | List up to 50 recent confirmed restaurant requests |
-| GET, PUT | `/businesses/{business_id}/website-deployments/operations/{category}` | Read or replace the clinic or school schedule |
+| GET, PUT | `/businesses/{business_id}/website-deployments/operations/clinic` | Read or replace the clinic's doctor schedules |
+| GET | `/businesses/{business_id}/website-deployments/operations/clinic/doctors/{doctor_id}/schedule` | Read the doctor's seven local dates and appointment statuses |
+| PATCH | `/businesses/{business_id}/website-deployments/operations/clinic/doctors/{doctor_id}/schedule` | Mark an appointment booked or release a manual booking with `date`, `time`, and `booked` |
+| PATCH | `/businesses/{business_id}/website-deployments/operations/clinic/actions/{action_id}/confirm` | Confirm a pending clinic request and mark its held time as booked |
 | GET | `/businesses/{business_id}/website-deployments/operations/{category}/actions` | Read confirmed requests for the business category |
+| DELETE | `/businesses/{business_id}/website-deployments/operations/{category}/actions/{action_id}` | Delete a confirmed request and release any booking capacity |
 
 Creation example:
 
@@ -377,18 +380,27 @@ They are offered and confirmed only while the deal and all included items
 are available. Existing menus can gain categories, sizes, and descriptions
 as needed because those fields default to blank.
 
-**Clinic operations** manages provider names, specialties, and appointment
-times. **School operations** manages admissions visit types, campus details,
-and visit times with capacity in visitor groups. Both use the website
-widget's existing conversation and explicit confirmation flow. Each clinic
-or school schedule is stored under `businesses/{business_id}/operations/{category}`.
-Slots use the business's chosen timezone and are checked again when the visitor
-confirms. A clinic provider can accept one appointment per slot.
+**Clinic operations** manages doctor names, specialties, appointment length, and
+weekly clinic hours. The clinic schedule lives at
+`businesses/{business_id}/operations/clinic`. Weekdays run from Monday (0) to
+Sunday (6), with a local start and end time for each working day. The server
+divides those hours into full appointments and projects today and the next six
+days in the clinic timezone. Doctors with existing dated slots can still use
+them within that window until weekly hours are configured.
+
+Staff can mark a time booked or release a manual booking. When a visitor
+submits a clinic appointment request, its time is held and appears as awaiting
+clinic confirmation on the doctor's schedule. Staff review the request from
+that schedule or from **Website requests**, then confirm it to mark the slot
+booked. Deleting a pending request releases its hold.
 
 The server selects tools from the stored business category for each turn and
 rechecks it at confirmation. Owners and admins can manage the matching
-operations page for their business. Clinic appointments and school visits use
-the same tenant receipt collection, with each receipt labeled by category.
+operations page for their business. The website request list includes the visitor's
+contact number and any additional details. Clinics see pending and confirmed
+appointment requests. Restaurants see confirmed pickup orders and table reservations.
+The website agent requests a contact number and asks for any additional logistics
+before it displays the confirmation. Visitors can reply "none" to the logistics question.
 
 The dashboard playground and JSON chat route can look up saved menu items and
 available slots and preview an order or reservation. The streaming website

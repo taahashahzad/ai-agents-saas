@@ -1,13 +1,14 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Path, Response
 from google.cloud.firestore import Client, Query
 
-from app.core.errors import ConflictError, UnprocessableEntityError
+from app.core import transactions
+from app.core.errors import ConflictError, NotFoundError
 from app.core.permissions import Permission
 from app.dependencies.business import require_permission
 from app.dependencies.db import get_db
-from app.schemas.booking import BookingSettings
+from app.schemas.booking import BookingSettings, ClinicSlotUpdate
 from app.schemas.business import BusinessType
 from app.schemas.website_deployment import (
     DeploymentStatus,
@@ -19,7 +20,7 @@ from app.schemas.website_deployment import (
 from app.schemas.restaurant import RestaurantSettings
 from app.services import restaurant_actions, scheduled_bookings, website_deployment_service, widget_tools
 from app.services.guards import require_active_business
-from app.services.membership_service import BusinessContext
+from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
 
 router = APIRouter(
     prefix="/businesses/{business_id}/website-deployments",
@@ -58,7 +59,7 @@ def _require_category(ctx, category):
 
 @router.get("/operations/{category}", response_model=BookingSettings)
 def get_booking_operations(
-    category: Literal["clinic", "school"],
+    category: Literal["clinic"],
     ctx: BusinessContext = Depends(_MANAGE),
     db: Client = Depends(get_db),
 ):
@@ -68,17 +69,41 @@ def get_booking_operations(
 
 @router.put("/operations/{category}", response_model=BookingSettings)
 def save_booking_operations(
-    category: Literal["clinic", "school"],
+    category: Literal["clinic"],
     payload: BookingSettings,
     ctx: BusinessContext = Depends(_MANAGE),
     db: Client = Depends(get_db),
 ):
     require_active_business(ctx)
     _require_category(ctx, category)
-    if category == "clinic" and any(slot.capacity != 1 for slot in payload.slots):
-        raise UnprocessableEntityError("A clinic provider can take one appointment per slot.")
     scheduled_bookings.settings_ref(db, ctx.business_id, category).set(payload.model_dump(mode="json"))
     return payload
+
+
+_DoctorId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+
+
+@router.get("/operations/clinic/doctors/{doctor_id}/schedule")
+def get_doctor_schedule(
+    doctor_id: _DoctorId,
+    ctx: BusinessContext = Depends(_MANAGE),
+    db: Client = Depends(get_db),
+):
+    _require_category(ctx, "clinic")
+    return scheduled_bookings.doctor_schedule(db, ctx.business_id, doctor_id)
+
+
+@router.patch("/operations/clinic/doctors/{doctor_id}/schedule", status_code=204, response_class=Response)
+def update_doctor_schedule(
+    doctor_id: _DoctorId,
+    payload: ClinicSlotUpdate,
+    ctx: BusinessContext = Depends(_MANAGE),
+    db: Client = Depends(get_db),
+):
+    require_active_business(ctx)
+    _require_category(ctx, "clinic")
+    scheduled_bookings.set_doctor_slot(db, ctx.business_id, doctor_id, payload)
+    return Response(status_code=204)
 
 
 @router.get("/operations/{category}/actions")
@@ -91,10 +116,57 @@ def list_operations_actions(
     collection = db.collection("businesses").document(ctx.business_id).collection("website_actions")
     return [
         {key: record[key] for key in ("id", "kind", "details", "status", "created_at")}
-        for snapshot in collection.order_by("created_at", direction=Query.DESCENDING).limit(50).stream()
+        for snapshot in collection.order_by("created_at", direction=Query.DESCENDING).stream()
         if (record := snapshot.to_dict()) and record.get("business_id") == ctx.business_id
         and widget_tools.receipt_category(record) == category
     ]
+
+
+@router.patch("/operations/clinic/actions/{action_id}/confirm", status_code=204, response_class=Response)
+def confirm_clinic_action(
+    action_id: str,
+    ctx: BusinessContext = Depends(_MANAGE),
+    db: Client = Depends(get_db),
+):
+    require_active_business(ctx)
+    _require_category(ctx, "clinic")
+    if not BUSINESS_ID_RE.fullmatch(action_id):
+        raise NotFoundError("Clinic appointment request not found.")
+    scheduled_bookings.confirm_appointment_request(db, ctx.business_id, action_id)
+    return Response(status_code=204)
+
+
+@router.delete("/operations/{category}/actions/{action_id}", status_code=204, response_class=Response)
+def delete_operation_action(
+    category: BusinessType,
+    action_id: str,
+    ctx: BusinessContext = Depends(_MANAGE),
+    db: Client = Depends(get_db),
+):
+    require_active_business(ctx)
+    _require_category(ctx, category)
+    if not BUSINESS_ID_RE.fullmatch(action_id):
+        raise NotFoundError("Website request not found.")
+    ref = db.collection("businesses").document(ctx.business_id).collection("website_actions").document(action_id)
+
+    def delete(transaction):
+        record = ref.get(transaction=transaction).to_dict()
+        if not record or record.get("business_id") != ctx.business_id or widget_tools.receipt_category(record) != category:
+            raise NotFoundError("Website request not found.")
+        details = record["details"]
+        if record.get("kind") == "prepare_reservation":
+            slot = restaurant_actions.slot_usage_ref(db, ctx.business_id, f"{details['date']}T{details['time'][:5]}")
+            used = (slot.get(transaction=transaction).to_dict() or {}).get("guests", 0)
+            transaction.set(slot, {"guests": max(0, used - details["guests"])})
+        elif record.get("kind") == "prepare_clinic_appointment":
+            scheduled_bookings.release_appointment(
+                db, ctx.business_id, details, transaction,
+                pending_id=action_id if record.get("status") == "pending" else None,
+            )
+        transaction.delete(ref)
+
+    transactions.run_in_transaction(db, delete)
+    return Response(status_code=204)
 
 
 @router.post("", response_model=WebsiteDeploymentOut, status_code=201)

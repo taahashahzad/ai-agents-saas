@@ -56,7 +56,7 @@ npm run preview    # serve the production build locally
 | Update business | `PUT /api/v1/businesses/{id}` (assumed) |
 | Archive business | `POST /api/v1/businesses/{id}/archive` (assumed) |
 
-- `src/services/businessService.js` accepts a bare array or `{ items | businesses | data: [...] }` for lists, and unwraps `{ business | data }` for single objects. Business type is sent as lowercase `restaurant`, `clinic` or `school`.
+- `src/services/businessService.js` accepts a bare array or `{ items | businesses | data: [...] }` for lists, and unwraps `{ business | data }` for single objects. Business type is sent as lowercase `restaurant` or `clinic`.
 - Errors are converted to readable messages by `src/utils/errors.js` (Firebase codes, FastAPI `detail`, `message`, network errors).
 
 ## Structure

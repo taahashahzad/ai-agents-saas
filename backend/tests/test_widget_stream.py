@@ -74,6 +74,15 @@ def stream(client, session, message, **extra):
     return [json.loads(line) for line in response.text.splitlines()]
 
 
+def complete_contact(client, session, response):
+    assert response["confirmation"] is None
+    assert "contact number" in response["answer"]
+    notes = stream(client, session, "+92 300 1234567")[-1]
+    assert notes["confirmation"] is None
+    assert "additional details" in notes["answer"]
+    return stream(client, session, "None")[-1]["confirmation"]
+
+
 def operations_url(business):
     return f"/api/v1/businesses/{business['id']}/website-deployments/operations/restaurant"
 
@@ -131,7 +140,7 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
     assert "How many" in result["answer"]
     assert result["confirmation"] is None
     rag.choose("prepare_order", items=[{"item": "soup", "quantity": 2}])
-    proposal = stream(client, session, "Two, please")[-1]["confirmation"]
+    proposal = complete_contact(client, session, stream(client, session, "Two, please")[-1])
     assert "USD 25.00" in proposal["summary"]
     assert not any("/website_actions/" in path for path in fake_db.docs)
 
@@ -151,6 +160,13 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
     assert len(records) == 1
     assert records[0]["id"] == proposal["id"]
     assert records[0]["details"]["total_minor"] == 2500
+    assert records[0]["details"]["contact_number"] == "+92 300 1234567"
+    assert records[0]["details"]["notes"] == ""
+    action = operations_url(business) + f"/actions/{proposal['id']}"
+    assert client.delete(action, headers=bearer("bob")).status_code == 404
+    assert client.delete(action, headers=bearer("alice")).status_code == 204
+    assert client.get(operations_url(business) + "/actions", headers=bearer("alice")).json() == []
+    assert stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["type"] == "error"
     assert client.get(operations_url(other_business) + "/actions", headers=bearer("bob")).json() == []
     assert len(rag.requests) == 1
 
@@ -170,16 +186,22 @@ def test_reservation_draft_merges_fields_and_rechecks_capacity(client, make_busi
         rag.choose("prepare_reservation", **arguments)
         assert expected in stream(client, session, message)[-1]["answer"]
     rag.choose("prepare_reservation", guests=4)
-    proposal = stream(client, session, "Four guests")[-1]["confirmation"]
+    proposal = complete_contact(client, session, stream(client, session, "Four guests")[-1])
     assert f"Sam · 4 guests · {day} at 18:00 (Asia/Karachi)" in proposal["summary"]
 
     competing = initialize(client, deployment["deployment_id"]).json()
     rag.choose("prepare_reservation", name="Taylor", date=day, time="18:00", guests=1)
-    competing_proposal = stream(client, competing, "Book for Taylor")[-1]["confirmation"]
+    competing_proposal = complete_contact(client, competing, stream(client, competing, "Book for Taylor")[-1])
     assert "Reservation confirmed" in stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["answer"]
     denied = stream(client, competing, "Confirm", confirmation_id=competing_proposal["id"])[-1]
     assert denied["type"] == "error"
     assert "aren't enough seats" in denied["message"]
+    action = operations_url(business) + f"/actions/{proposal['id']}"
+    assert client.delete(action, headers=bearer("alice")).status_code == 204
+    assert client.delete(action, headers=bearer("alice")).status_code == 404
+    assert "Reservation confirmed" in stream(
+        client, competing, "Confirm", confirmation_id=competing_proposal["id"],
+    )[-1]["answer"]
 
 
 def test_order_price_change_and_model_confirmation_attempt_cannot_write(client, make_business, fake_db):
@@ -190,7 +212,7 @@ def test_order_price_change_and_model_confirmation_attempt_cannot_write(client, 
     rag.choose("create_order", items=[{"item": "soup", "quantity": 1}])
     assert stream(client, session, "Order soup now")[-1]["type"] == "error"
     rag.choose("prepare_order", items=[{"item": "soup", "quantity": 1}])
-    proposal = stream(client, session, "One soup")[-1]["confirmation"]
+    proposal = complete_contact(client, session, stream(client, session, "One soup")[-1])
     settings_for(client, business, orders_enabled=True,
                  menu=[{"id": "soup", "name": "Soup", "price_minor": 1500}])
     denied = stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]
@@ -310,7 +332,7 @@ def test_pizza_order_resolves_saved_choices_without_repeating_the_question(
     assert "Chicken Tikka Pizza Large" in chosen["answer"]
     assert chosen["options"] == []
 
-    proposed = stream(client, session, "Two, please.")[-1]["confirmation"]
+    proposed = complete_contact(client, session, stream(client, session, "Two, please.")[-1])
     assert "2 × Chicken Tikka Pizza Large" in proposed["summary"]
     assert "USD 32.00" in proposed["summary"]
     assert len(rag.requests) == 1
@@ -342,7 +364,7 @@ def test_deals_use_configured_bundle_prices_and_recheck_component_availability(
     option = listed["options"][0]
     assert option["price"] == "USD 19.00" and "2 × Cola" in option["description"]
     stream(client, session, option["label"], choice_id=option["id"])
-    quote = stream(client, session, "One")[-1]["confirmation"]
+    quote = complete_contact(client, session, stream(client, session, "One")[-1])
     assert "USD 19.00" in quote["summary"]
 
     menu[1]["available"] = False
@@ -356,7 +378,7 @@ def test_deals_use_configured_bundle_prices_and_recheck_component_availability(
     settings_for(client, business, menu=menu, deals=[deal], orders_enabled=True)
     option = stream(client, session, "Show all deals")[-1]["options"][0]
     stream(client, session, option["label"], choice_id=option["id"])
-    quote = stream(client, session, "One")[-1]["confirmation"]
+    quote = complete_contact(client, session, stream(client, session, "One")[-1])
     assert "Pickup order placed" in stream(client, session, "Confirm", confirmation_id=quote["id"])[-1]["answer"]
     receipt = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()[0]
     assert receipt["details"]["items"][0]["included_items"][1] == {

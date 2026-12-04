@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from app.schemas.request_contact import RequestContact
+
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ItemId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
@@ -113,11 +115,11 @@ class OrderLine(StrictModel):
     quantity: int | None = Field(default=None, strict=True, ge=1, le=99)
 
 
-class OrderDraft(StrictModel):
+class OrderDraft(StrictModel, RequestContact):
     items: list[OrderLine] | None = Field(default=None, min_length=1, max_length=20)
 
 
-class ReservationDraft(StrictModel):
+class ReservationDraft(StrictModel, RequestContact):
     name: Name | None = None
     date: CalendarDate | None = None
     time: LocalTime | None = None

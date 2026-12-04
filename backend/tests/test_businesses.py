@@ -39,15 +39,16 @@ def test_create_validation(client):
         {"name": "   ", "business_type": "clinic"},       # blank name
         {"name": "X", "business_type": "bank"},           # unknown type
         {"name": "X"},                                    # type missing
-        {"name": "x" * 121, "business_type": "school"},   # too long
-        {"name": "X", "business_type": "school", "description": "d" * 2001},
+        {"name": "Campus", "business_type": "school"},
+        {"name": "x" * 121, "business_type": "clinic"},   # too long
+        {"name": "X", "business_type": "clinic", "description": "d" * 2001},
     ]
     for body in bad_bodies:
         assert client.post("/api/v1/businesses", json=body, headers=bearer("alice")).status_code == 422
 
 
 def test_all_business_types_accepted(client):
-    for t in ("restaurant", "clinic", "school"):
+    for t in ("restaurant", "clinic"):
         r = client.post("/api/v1/businesses", json={"name": t, "business_type": t}, headers=bearer("alice"))
         assert r.status_code == 201
 
@@ -56,7 +57,7 @@ def test_all_business_types_accepted(client):
 
 def test_list_returns_only_callers_businesses(client, make_business):
     a1 = make_business("alice", name="A1")
-    a2 = make_business("alice", name="A2", business_type="school")
+    a2 = make_business("alice", name="A2", business_type="clinic")
     b1 = make_business("bob", name="B1", business_type="clinic")
 
     alice = client.get("/api/v1/businesses", headers=bearer("alice")).json()
@@ -91,13 +92,13 @@ def test_get_business_as_owner(client, make_business):
 def test_owner_can_update_all_editable_fields(client, fake_db, make_business):
     biz = make_business("alice")
     r = client.patch(f"/api/v1/businesses/{biz['id']}",
-                     json={"name": "Renamed", "description": "New", "business_type": "school"},
+                     json={"name": "Renamed", "description": "New", "business_type": "clinic"},
                      headers=bearer("alice"))
     assert r.status_code == 200
     body = r.json()
-    assert (body["name"], body["description"], body["business_type"]) == ("Renamed", "New", "school")
+    assert (body["name"], body["description"], body["business_type"]) == ("Renamed", "New", "clinic")
     assert body["updated_at"] >= biz["updated_at"]
-    assert fake_db.docs[f"businesses/{biz['id']}"]["business_type"] == "school"
+    assert fake_db.docs[f"businesses/{biz['id']}"]["business_type"] == "clinic"
 
 
 def test_patch_cannot_change_protected_fields(client, fake_db, make_business):

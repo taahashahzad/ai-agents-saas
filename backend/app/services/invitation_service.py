@@ -20,7 +20,7 @@ from app.core.emails import normalize_email
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.core.permissions import Permission, can_invite_role, has_permission
 from app.core.security import InviteeIdentity
-from app.schemas.business import BusinessRole, BusinessStatus
+from app.schemas.business import BusinessRole, BusinessStatus, SUPPORTED_BUSINESS_TYPES
 from app.schemas.invitation import InvitationCreate, InvitationOut, InvitationStatus
 from app.services.membership_service import BusinessContext, parse_role
 
@@ -140,7 +140,8 @@ def list_my_invitations(db: Client, invitee: InviteeIdentity) -> list[Invitation
     items = []
     for data in pending:
         business = businesses.get(data["business_id"])
-        if business is None or business.get("status") == BusinessStatus.archived.value:
+        if (business is None or business.get("business_type") not in SUPPORTED_BUSINESS_TYPES
+                or business.get("status") == BusinessStatus.archived.value):
             continue
         items.append(_out(data, now, business.get("name")))
     items.sort(key=lambda i: i.created_at, reverse=True)
@@ -187,7 +188,7 @@ def accept_invitation(db: Client, invitee: InviteeIdentity, invitation_id: str) 
         role = parse_role(data.get("role"))
         if role is None or role == BusinessRole.owner:  # defensive: never mint owners
             raise ConflictError("This invitation is invalid.", code="invitation_invalid")
-        if not business.exists:
+        if not business.exists or business.to_dict().get("business_type") not in SUPPORTED_BUSINESS_TYPES:
             raise NotFoundError("Invitation not found.", code="invitation_not_found")
         if business.to_dict().get("status") == BusinessStatus.archived.value:
             raise ConflictError("This business has been archived.", code="business_archived")

@@ -11,6 +11,7 @@ from app.schemas.website_deployment import (
     WebsiteDeploymentUpdate,
 )
 from app.services import agent_service
+from app.schemas.business import SUPPORTED_BUSINESS_TYPES
 from app.services.guards import require_active_business
 from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
 
@@ -134,7 +135,7 @@ def public_deployment(db: Client, deployment_id: str, transaction=None) -> dict:
     snapshots = db.get_all(refs, transaction=transaction) if transaction else db.get_all(refs)
     records = {snapshot.reference.path: snapshot.to_dict() for snapshot in snapshots}
     business, agent = records.get(business_ref.path), records.get(agent_ref.path)
-    if not business:
+    if not business or business.get("business_type") not in SUPPORTED_BUSINESS_TYPES:
         raise NotFoundError("Website deployment not found.", code="deployment_not_found")
     if not agent or agent.get("business_id") != business_id or agent.get("agent_id") != agent_id:
         raise NotFoundError("Agent not found.", code="agent_not_found")

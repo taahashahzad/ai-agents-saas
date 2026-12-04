@@ -1,7 +1,5 @@
 ﻿import restaurant from '../../assets/landing/restaurant.webp';
-import school from '../../assets/landing/school.webp';
 import clinic from '../../assets/landing/clinic.webp';
-import commerce from '../../assets/landing/commerce.webp';
 
 export const navigation = [
   ['Product', '#product'], ['Solutions', '#solutions'], ['Features', '#features'],
@@ -47,9 +45,7 @@ export const features = [
 
 export const industries = [
   { id: 'restaurants', icon: 'food', title: 'Restaurants', image: restaurant, description: 'Answer menu questions, share opening hours, and help diners reserve a table.' },
-  { id: 'education', icon: 'school', title: 'Education', image: school, description: 'Guide prospective students and parents through admissions, programs, and school policies.' },
   { id: 'clinics', icon: 'clinic', title: 'Healthcare clinics', image: clinic, description: 'Share clinic hours and service information, and help visitors request appointments.' },
-  { id: 'ecommerce', icon: 'bag', title: 'E-commerce', image: commerce, description: 'Answer product questions and explain shipping, exchanges, and return policies.' },
   { id: 'services', icon: 'briefcase', title: 'Service businesses', description: 'Explain your services, answer common questions, and help customers book the next step.' },
 ];
 

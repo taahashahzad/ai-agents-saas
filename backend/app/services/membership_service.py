@@ -14,7 +14,7 @@ from app.core import transactions
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.core.permissions import Permission, can_manage_member, has_permission
 from app.core.security import AuthenticatedUser
-from app.schemas.business import BusinessRole, BusinessStatus
+from app.schemas.business import BusinessRole, BusinessStatus, SUPPORTED_BUSINESS_TYPES
 from app.schemas.member import MemberOut
 
 BUSINESSES = "businesses"
@@ -55,7 +55,7 @@ def load_context(db: Client, user: AuthenticatedUser, business_id: str) -> Busin
     if role is None:
         raise NotFoundError("Business not found.")
     business = business_ref.get()
-    if not business.exists:
+    if not business.exists or business.to_dict().get("business_type") not in SUPPORTED_BUSINESS_TYPES:
         raise NotFoundError("Business not found.")
     return BusinessContext(user=user, business_id=business_id, business=business.to_dict(), role=role)
 

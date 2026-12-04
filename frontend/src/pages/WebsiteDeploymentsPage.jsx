@@ -12,7 +12,7 @@ import Spinner from '../components/Spinner';
 import Textarea from '../components/Textarea';
 import RestaurantOperations from '../components/agents/RestaurantOperations';
 import ClinicOperations from '../components/agents/ClinicOperations';
-import SchoolOperations from '../components/agents/SchoolOperations';
+import ConfirmedWebsiteRequests from '../components/agents/ConfirmedWebsiteRequests';
 import { useBusiness } from '../hooks/useBusiness';
 import { listAgents } from '../services/agentService';
 import {
@@ -48,7 +48,6 @@ const TABS = [
 const OPERATIONS = {
   restaurant: { label: 'Restaurant operations', Component: RestaurantOperations },
   clinic: { label: 'Clinic operations', Component: ClinicOperations },
-  school: { label: 'School operations', Component: SchoolOperations },
 };
 
 function fromDeployment(item) {
@@ -73,7 +72,9 @@ export default function WebsiteDeploymentsPage() {
   const [params, setParams] = useSearchParams();
   const operations = permissions.manageAgents ? OPERATIONS[activeBusiness?.business_type] : null;
   const Operations = operations?.Component;
-  const tabs = operations ? [...TABS, { id: 'operations', label: operations.label }] : TABS;
+  const isClinic = activeBusiness?.business_type === 'clinic';
+  const tabs = operations ? [...TABS, { id: 'operations', label: operations.label },
+    { id: 'requests', label: isClinic ? 'Website requests' : 'Confirmed website requests' }] : TABS;
   const tab = tabs.some((item) => item.id === params.get('tab')) ? params.get('tab') : 'deployments';
   const [agents, setAgents] = useState([]);
   const [deployments, setDeployments] = useState([]);
@@ -434,7 +435,13 @@ export default function WebsiteDeploymentsPage() {
         </>
       )}
       {tab === 'operations' && Operations && (
-        <Operations key={activeBusinessId} businessId={activeBusinessId} canManage={canManage} />
+        <Operations key={activeBusinessId} businessId={activeBusinessId} canManage={canManage}
+          onReviewRequest={(request) => setParams({ tab: 'requests', request })} />
+      )}
+      {tab === 'requests' && operations && (
+        <ConfirmedWebsiteRequests key={activeBusinessId} businessId={activeBusinessId}
+          category={activeBusiness.business_type} canManage={canManage} initialRequestId={params.get('request')}
+          onCloseRequest={() => { if (params.has('request')) selectTab('requests'); }} />
       )}
       <ConfirmDialog
         open={confirmDelete}
