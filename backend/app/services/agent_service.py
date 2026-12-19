@@ -1,5 +1,6 @@
 """Business-scoped AI agent configuration stored in Firestore."""
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from google.cloud.firestore import Client
 
@@ -9,9 +10,11 @@ from app.schemas.agent import (
     AgentCreate,
     AgentKnowledgeScope,
     AgentKnowledgeSource,
+    AgentIntelligence,
     AgentOut,
     AgentStatus,
     AgentUpdate,
+    AgentVoice,
 )
 from app.services.guards import require_active_business
 from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
@@ -124,6 +127,15 @@ def update_agent(db: Client, ctx: BusinessContext, settings: Settings,
     require_active_business(ctx)
     ref, data = load_agent(db, ctx, agent_id)
     changes = payload.model_dump(exclude_unset=True)
+    if "voice" in changes:
+        current_voice = AgentVoice.model_validate(data.get("voice") or {})
+        changes["voice"] = {**current_voice.model_dump(), **changes["voice"]}
+    if "intelligence" in changes:
+        existing = AgentIntelligence.model_validate(data.get("intelligence") or {})
+        updated = {**existing.model_dump(), **changes["intelligence"]}
+        if updated["memory_enabled"] != existing.memory_enabled:
+            changes["memory_revision"] = uuid4().hex
+        changes["intelligence"] = updated
     effective_scope = changes.get("knowledge_scope", data.get("knowledge_scope", AgentKnowledgeScope.all))
     effective_sources = changes.get(
         "knowledge_sources",

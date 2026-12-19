@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+import json
 from types import SimpleNamespace
 
 from app.dependencies.rag import get_rag_service
@@ -7,10 +9,19 @@ from tests.conftest import add_member, bearer
 
 class FakeRag:
     def __init__(self):
-        self.settings = SimpleNamespace(rag_top_k=5)
+        self.settings = SimpleNamespace(rag_top_k=5, openai_chat_model="test-model")
+        self.openai = SimpleNamespace(chat=SimpleNamespace(completions=self))
         self.generated = []
         self.searched_businesses = []
         self.searched_sources = []
+
+    def create(self, **request):
+        query = request["messages"][-1]["content"][:300].strip()
+        arguments = json.dumps({"intents": ["business_information"], "search_query": query or "business hours"})
+        delta = SimpleNamespace(content=None, tool_calls=[SimpleNamespace(index=0, function=SimpleNamespace(
+            name="route_conversation", arguments=arguments,
+        ))])
+        return nullcontext(iter([SimpleNamespace(choices=[SimpleNamespace(delta=delta)])]))
 
     def retrieve_sources(self, business_id, question, top_k, allowed_sources=None):
         self.searched_businesses.append(business_id)

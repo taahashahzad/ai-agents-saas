@@ -12,7 +12,7 @@ from google.cloud.firestore import Client
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError, TooManyRequestsError
 from app.core import transactions
 from app.core.security import AuthenticatedUser
-from app.schemas.agent import AgentOut, AgentStatus
+from app.schemas.agent import AgentOut, AgentStatus, AgentVoice
 from app.schemas.business import BusinessRole, BusinessStatus
 from app.schemas.conversation import AgentChatIn
 from app.schemas.public_widget import (
@@ -116,7 +116,7 @@ def _resolve_active_deployment(db: Client, deployment_id: str, transaction=None)
 
 
 def initialize_session(
-    db: Client, deployment_id: str, payload, client_ip: str, rate_limit_secret: str | None
+    db: Client, deployment_id: str, payload, client_ip: str, rate_limit_secret: str | None, settings=None
 ) -> PublicWidgetSessionOut:
     started = perf_counter()
     ip_hash = hmac.new(
@@ -167,6 +167,7 @@ def initialize_session(
                    conversation_id=conversation_ref.id, deployment_id=deployment_id)
     logger.info("widget_init config_ms=%.1f total_ms=%.1f", config_ms, (perf_counter() - started) * 1000)
 
+    voice = AgentVoice.model_validate(resolved["agent"].get("voice") or {})
     return PublicWidgetSessionOut(
         session_token=token,
         expires_in_seconds=SESSION_TTL_SECONDS,
@@ -178,6 +179,9 @@ def initialize_session(
             position=deployment["widget_position"],
             language=deployment["language"],
             business_name=resolved["business"].get("name", ""),
+            voice_input_enabled=bool(settings and settings.openai_api_key and settings.voice_input_enabled and voice.input_enabled),
+            voice_max_duration_seconds=settings.voice_max_duration_seconds if settings else 60,
+            voice_max_bytes=settings.voice_max_bytes if settings else 5 * 1024 * 1024,
             **WidgetBranding.model_validate(deployment).model_dump(),
         ),
     )
@@ -188,11 +192,13 @@ def validate_session(
     payload: PublicWidgetChatIn,
     client_ip: str,
     rate_limit_secret: str | None,
+    *, operation: str = "chat",
 ) -> tuple[BusinessContext, dict, AgentOut]:
     ip_hash = hmac.new(
         (rate_limit_secret or "").encode(), client_ip.encode(), hashlib.sha256
     ).hexdigest()
-    _rate_limit(db, rate_limit_secret, ("widget-chat-requests", ip_hash, 120))
+    voice = operation != "chat"
+    _rate_limit(db, rate_limit_secret, (f"widget-{operation}-requests", ip_hash, 30 if voice else 120))
     token_hash = hashlib.sha256(payload.session_token.encode()).hexdigest()
     session_ref = db.collection(SESSION_COLLECTION).document(token_hash)
     snapshot = session_ref.get()
@@ -210,8 +216,8 @@ def validate_session(
     telemetry.bind(db=db, business_id=resolved["business_id"], agent_id=session["agent_id"],
                    conversation_id=session["conversation_id"], deployment_id=session["deployment_id"])
 
-    _rate_limit(db, rate_limit_secret, (f"session:{token_hash}", "messages", 20),
-                ("messages-by-ip", ip_hash, 60))
+    _rate_limit(db, rate_limit_secret, (f"session:{token_hash}", operation if voice else "messages", 8 if voice else 20),
+                (f"{operation}-by-ip" if voice else "messages-by-ip", ip_hash, 20 if voice else 60))
 
     ctx = BusinessContext(
         user=AuthenticatedUser(uid=f"website-{token_hash[:24]}", email=None),

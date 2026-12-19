@@ -8,10 +8,11 @@ function serviceError(data) {
 }
 
 async function post(path, payload, signal) {
+  const multipart = payload instanceof FormData;
   const response = await fetch(new URL(widgetPath + path, apiBase), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers: multipart ? undefined : { 'Content-Type': 'application/json' },
+    body: multipart ? payload : JSON.stringify(payload),
     cache: 'no-store',
     signal,
   });
@@ -20,6 +21,16 @@ async function post(path, payload, signal) {
     throw serviceError(data?.error);
   }
   return response;
+}
+
+export async function transcribeVoice({ clip, sessionToken, siteOrigin }, signal) {
+  const form = new FormData();
+  form.append('session_token', sessionToken);
+  form.append('site_origin', siteOrigin);
+  form.append('voice_message_id', clip.id);
+  const extension = clip.blob.type.includes('mp4') ? 'mp4' : clip.blob.type.includes('ogg') ? 'ogg' : 'webm';
+  form.append('audio', clip.blob, 'recording.' + extension);
+  return (await post('/voice/transcribe', form, signal)).json();
 }
 
 export async function startSession(deployment, siteOrigin, signal) {

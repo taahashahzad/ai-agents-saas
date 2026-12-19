@@ -1,6 +1,7 @@
 """Server-side catalog matching and pricing for menu items and bundles."""
 from dataclasses import dataclass, field
 from decimal import Decimal
+from difflib import get_close_matches
 import re
 from unicodedata import normalize
 
@@ -81,7 +82,20 @@ def matches(entries, text, *, browse=False):
     exact = [item for item in entries if phrase == words(item.label)]
     if exact and not browse:
         return exact
-    return [
-        item for item in entries
-        if set(phrase) <= set(words(f"{item.label} {item.id} {item.search_fields}"))
+    searchable = [
+        (item, set(words(f"{item.label} {item.id} {item.search_fields}")))
+        for item in entries
     ]
+    query_words = set(phrase)
+    literal = [item for item, fields in searchable if query_words <= fields]
+    if literal:
+        return literal
+    near = []
+    for item, fields in searchable:
+        missing = query_words - fields
+        if len(missing) != 1:
+            continue
+        word, = missing
+        if len(word) >= 5 and word.isalpha() and word not in {"small", "large", "medium"} and get_close_matches(word, fields, n=1, cutoff=.84):
+            near.append(item)
+    return near

@@ -354,6 +354,7 @@ export default function AgentManagementPage() {
       {formAgent !== undefined && formBusinessId === activeBusinessId && (
         <AgentConfigModal
           businessId={activeBusinessId}
+          businessType={activeBusiness.business_type}
           agent={formAgent}
           onClose={() => {
             setFormAgent(undefined);

@@ -18,7 +18,7 @@ BUSINESSES = "businesses"
 CONVERSATIONS = "conversations"
 MESSAGES = "messages"
 MAX_HISTORY_MESSAGES = 100
-RUNTIME_HISTORY_MESSAGES = 8
+RUNTIME_HISTORY_MESSAGES = 15
 DELETE_BATCH_SIZE = 450
 
 
@@ -111,6 +111,8 @@ def persist_chat(
     loaded_conversation: tuple | None = None,
     transaction=None,
     preview_state: dict | None = None,
+    conversation_memory: dict | None = None,
+    reply_language: str | None = None,
 ) -> AgentChatOut:
     now = _now()
     assistant_created_at = now + timedelta(microseconds=1)
@@ -145,6 +147,10 @@ def persist_chat(
         conversation["channel"] = "dashboard"
     if preview_state is not None:
         conversation["preview_tool_state"] = preview_state
+    if conversation_memory is not None:
+        conversation["conversation_memory"] = conversation_memory or None
+    if reply_language:
+        conversation["reply_language"] = reply_language
     user_ref = ref.collection(MESSAGES).document()
     assistant_ref = ref.collection(MESSAGES).document()
     user_message = {

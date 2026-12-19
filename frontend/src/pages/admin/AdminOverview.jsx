@@ -67,6 +67,18 @@ export default function AdminOverview() {
       {!data.has_telemetry ? <NoTelemetry /> : <>
         <h2 className="admin-section-title">Usage and spend</h2><UsageMetrics totals={data.totals} />
         <h2 className="admin-section-title">Performance</h2><PerformanceMetrics totals={data.totals} />
+        {!!(data.totals.intelligence?.classified_turns || data.totals.intelligence?.duplicate_confirmations) && <>
+          <h2 className="admin-section-title">Agent decisions</h2>
+          <Metrics items={[
+            ['Classified turns', format.number(data.totals.intelligence.classified_turns)],
+            ['Completed turns', format.number(data.totals.intelligence.completed_turns), format.percent(data.totals.intelligence.turn_completion_rate)],
+            ['Grounding fallbacks', format.number(data.totals.intelligence.grounding_fallbacks), format.percent(data.totals.intelligence.grounding_fallback_rate)],
+            ['Tool errors', format.number(data.totals.intelligence.failed_tool_preparations)],
+            ['Duplicate confirmations prevented', format.number(data.totals.intelligence.duplicate_confirmations)],
+          ]} />
+          <Ranking title="Detected intents" rows={Object.entries(data.totals.intelligence.intents).sort((a, b) => b[1] - a[1])}
+            name={([intent]) => intent.replaceAll('_', ' ')} value={([, count]) => count} />
+        </>}
         <Trends data={data} />
         <div className="admin-chart-grid">
           <Ranking title="Provider calls by model" rows={data.by_model.slice(0, 8)} name={(row) => row.key} value={(row) => row.provider_calls} />

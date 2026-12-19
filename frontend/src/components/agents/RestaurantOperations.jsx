@@ -69,7 +69,9 @@ export default function RestaurantOperations({ businessId, canManage }) {
 
   async function save(event) {
     event.preventDefault();
-    if (await saveSettings(draft, 'Restaurant operations saved.')) setSection(null);
+    const { deliveryFee, ...changes } = draft;
+    const delivery_fee_minor = Math.round(Number(deliveryFee) * 10 ** changes.currency_decimals);
+    if (await saveSettings({ ...changes, delivery_fee_minor }, 'Restaurant operations saved.')) setSection(null);
   }
 
   function closeSection() {
@@ -95,7 +97,11 @@ export default function RestaurantOperations({ businessId, canManage }) {
       ].map(([id, title, description]) => (
         <Card key={id} padded={false}>
           <button type="button" className="w-full rounded-lg p-4 text-left hover:bg-slate-50"
-            onClick={() => { setDraft(settings); setSection({ id, title }); setError(''); }}>
+            onClick={() => {
+              setDraft({ ...settings, deliveryFee: (settings.delivery_fee_minor || 0) / 10 ** settings.currency_decimals });
+              setSection({ id, title });
+              setError('');
+            }}>
             <span className="block font-semibold text-slate-900">{title}</span>
             <span className="mt-1 block text-sm text-slate-500">{description}</span>
           </button>
@@ -117,11 +123,15 @@ export default function RestaurantOperations({ businessId, canManage }) {
         <fieldset disabled={disabled} className="space-y-5">
           <div className="flex flex-wrap gap-4">
             <Toggle checked={draft.orders_enabled} onChange={set('orders_enabled')}>Accept pickup orders</Toggle>
+            {draft.orders_enabled && <Toggle checked={Boolean(draft.delivery_enabled)} onChange={set('delivery_enabled')}>Offer delivery</Toggle>}
             <Toggle checked={draft.reservations_enabled} onChange={set('reservations_enabled')}>Accept reservations</Toggle>
           </div>
           <p className="text-xs text-slate-600">
-            Turn on each option to let website visitors submit pickup orders or reservations. Slot times use the restaurant timezone below.
+            Slot times use the restaurant timezone below.
           </p>
+          {draft.orders_enabled && draft.delivery_enabled && <Input id="operations-delivery-fee" label={`Delivery fee (${draft.currency})`}
+            type="number" min="0" step={10 ** -Number(draft.currency_decimals)} value={draft.deliveryFee}
+            onChange={change('deliveryFee')} required />}
           <div className="grid gap-3 sm:grid-cols-3">
             <Input id="operations-currency" label="Currency code" value={draft.currency} onChange={change('currency')}
               maxLength={3} pattern="[A-Za-z]{3}" required />

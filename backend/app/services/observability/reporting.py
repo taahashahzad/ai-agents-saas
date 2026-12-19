@@ -134,6 +134,21 @@ def summary(metrics, *, last_activity=0):
         "retrieval_failures": c["retrieval_failures"], "empty_retrievals": c["empty_retrievals"],
         "empty_retrieval_rate": _ratio(c["empty_retrievals"], c["retrievals_completed"]),
         "average_chunks": _ratio(c["chunks"], c["retrievals_completed"]),
+        "intelligence": {
+            "classified_turns": c["intelligence_intent"],
+            "completed_turns": c["intelligence_turn_completed"],
+            "turn_completion_rate": _ratio(c["intelligence_turn_completed"], c["conversation_turn_requests"]),
+            "grounding_fallback_rate": _ratio(c["intelligence_grounding_fallback"], c["intelligence_intent"]),
+            "grounding_fallbacks": c["intelligence_grounding_fallback"],
+            "successful_tool_preparations": c["intelligence_tool_success"],
+            "failed_tool_preparations": (
+                c["intelligence_tool_failure"] + c["intelligence_tool_validation_failed"]
+                + c["intelligence_tool_failed"] + c["intelligence_tool_timeout"] + c["intelligence_tool_rejected"]
+            ),
+            "pending_confirmations": c["intelligence_pending_confirmation"],
+            "duplicate_confirmations": c["intelligence_duplicate_confirmation"],
+            "intents": {key.removeprefix("intent_"): value for key, value in c.items() if key.startswith("intent_")},
+        },
         "similarity_distribution": [
             {"from": round(-1 + idx * .2, 1), "to": round(-1 + (idx + 1) * .2, 1),
              "count": c[f"similarity_bucket_{idx}"]} for idx in range(10)

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { startSession, streamMessage } from '../widget/api';
+import { startSession, streamMessage, transcribeVoice } from '../widget/api';
 import MessageMarkdown from '../widget/MessageMarkdown';
+import { MicrophoneIcon, VoiceAudio, useVoiceRecorder } from '../widget/VoiceMessage';
+import { durationLabel } from '../widget/recording';
 
 const deployment = new URLSearchParams(window.location.search).get('deployment');
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -51,7 +53,7 @@ async function copyText(value) {
   if (!copied) throw new Error('Clipboard unavailable');
 }
 
-function Message({ item, avatar, pending, activeOptions, onConfirm, onChoose }) {
+function Message({ item, avatar, pending, activeOptions, onConfirm, onChoose, onRetryRecording, busy }) {
   const [copyLabel, setCopyLabel] = useState('Copy');
   const assistant = item.role === 'assistant';
   return (
@@ -61,7 +63,23 @@ function Message({ item, avatar, pending, activeOptions, onConfirm, onChoose }) 
         <div className="bubble">
           {assistant
             ? item.content ? <MessageMarkdown text={item.content} /> : <Typing />
-            : <p className="plain-message">{item.content}</p>}
+            : item.clip ? <div className="voice-message">
+              <span className="voice-caption">Voice message · {durationLabel(item.clip.seconds)}</span>
+              <VoiceAudio blob={item.clip.blob} label="Your voice message" />
+              {item.transcribing && <span className="voice-status" role="status">
+                <span className="voice-spinner" aria-hidden="true" /> Transcribing…
+              </span>}
+              {item.voiceError && <div className="voice-status" role="alert">
+                <span>{item.voiceError}</span>
+                <button type="button" className="voice-link" disabled={busy} onClick={() => onRetryRecording(item.clip)}>
+                  Retry
+                </button>
+              </div>}
+              {item.content && <details className="voice-transcript">
+                <summary>Transcript</summary>
+                <p className="plain-message" dir="auto">{item.content}</p>
+              </details>}
+            </div> : <p className="plain-message">{item.content}</p>}
           {item.streaming && item.content && <span className="stream-caret" aria-hidden="true" />}
           {item.options?.length > 0 && (
             <div className="order-options" role="group" aria-label="Available options">
@@ -127,19 +145,25 @@ export default function PublicWidgetPage() {
   const panel = useRef(null);
   const closeControl = useRef(null);
   const stickToLatest = useRef(true);
+  const config = session?.config;
+  const voice = useVoiceRecorder(config?.voice_max_duration_seconds ?? 60, config?.voice_max_bytes ?? 5 * 1024 * 1024,
+    sendRecording, setError);
+  const cancelRecording = voice.cancel;
 
   useEffect(() => {
     const fromReferrer = referrerOrigin();
     function receive(event) {
-      if (event.source !== window.parent || event.data?.type !== 'widget-open'
-        || !event.origin.startsWith('https://') || (fromReferrer && fromReferrer !== event.origin)) return;
+      if (event.source !== window.parent || !event.origin.startsWith('https://')
+        || (fromReferrer && fromReferrer !== event.origin)) return;
+      if (event.data?.type === 'widget-hidden') { cancelRecording(); return; }
+      if (event.data?.type !== 'widget-open') return;
       setOrigin(event.origin);
       closeControl.current?.focus({ preventScroll: true });
     }
     window.addEventListener('message', receive);
     if (window.parent !== window) window.parent.postMessage({ type: 'widget-mounted' }, fromReferrer || '*');
     return () => window.removeEventListener('message', receive);
-  }, []);
+  }, [cancelRecording]);
 
   useEffect(() => {
     if (!deployment || !siteOrigin) {
@@ -188,11 +212,13 @@ export default function PublicWidgetPage() {
   }, [messages, error]);
 
   function close() {
+    voice.cancel();
     if (window.parent !== window && siteOrigin) window.parent.postMessage({ type: 'widget-close' }, siteOrigin);
   }
 
   function reset() {
     if (request.current) return;
+    voice.cancel();
     setSession(null);
     setMessages([]);
     setValue('');
@@ -205,18 +231,57 @@ export default function PublicWidgetPage() {
     setAttempt((count) => count + 1);
   }
 
-  async function send(text, { confirmationId, choiceId, previous } = {}) {
+  async function sendRecording(clip, retrying = false) {
+    if (request.current || !session || expired) return;
+    const started = performance.now();
+    const controller = new AbortController();
+    request.current = controller;
+    const id = clip.id + '-user';
+    stickToLatest.current = true;
+    setMessages((items) => retrying
+      ? items.map((item) => item.id === id ? { ...item, transcribing: true, voiceError: '' } : item)
+      : [...items, { id, role: 'user', content: '', clip, time: Date.now(), transcribing: true }]);
+    setSending(true);
+    setError('');
+    setRetry(null);
+    let result;
+    const timer = setTimeout(() => controller.abort(), 50000);
+    try {
+      result = await transcribeVoice({ clip, sessionToken: session.session_token, siteOrigin }, controller.signal);
+      performance.measure('website-chat:transcription', { start: started });
+    } catch (err) {
+      const message = err.name === 'AbortError' ? 'Transcription timed out.' : err.message;
+      setMessages((items) => items.map((item) => item.id === id
+        ? { ...item, transcribing: false, voiceError: message } : item));
+      if (err.code === 'widget_session_expired') {
+        setExpired(true);
+        setError('This chat has expired. Start a new chat to continue.');
+      }
+    } finally {
+      clearTimeout(timer);
+      request.current = null;
+      setSending(false);
+    }
+    if (result) {
+      const recorded = { ...clip, seconds: result.duration_seconds };
+      setMessages((items) => items.map((item) => item.id === id
+        ? { ...item, clip: recorded, content: result.transcript, transcribing: false } : item));
+      send(result.transcript, { clip: recorded, previous: { id: clip.id }, voiceStarted: started });
+    }
+  }
+
+  async function send(text, { confirmationId, choiceId, previous, clip, voiceStarted } = {}) {
     const message = text.trim();
-    if (request.current || !session || expired || !message) return;
+    if (request.current || !session || expired || !message || (!clip && voice.mode !== 'idle')) return;
     const controller = new AbortController();
     request.current = controller;
     const id = previous?.id || crypto.randomUUID();
-    const user = { id: id + '-user', role: 'user', content: message, time: Date.now() };
+    const user = { id: id + '-user', role: 'user', content: message, time: Date.now(), clip };
     const assistant = { id, role: 'assistant', content: '', streaming: true };
     stickToLatest.current = true;
     setMessages((items) => previous ? [...items, assistant] : [...items, user, assistant]);
     setSending(true);
-    if (!confirmationId && !choiceId && !previous) setValue('');
+    if (!confirmationId && !choiceId && !previous && !clip) setValue('');
     setPending(null);
     setActiveOptions(null);
     setRetry(null);
@@ -236,6 +301,7 @@ export default function PublicWidgetPage() {
         session_token: session.session_token, site_origin: siteOrigin, message,
         ...(confirmationId ? { confirmation_id: confirmationId } : {}),
         ...(choiceId ? { choice_id: choiceId } : {}),
+        ...(clip ? { voice_message_id: clip.id } : {}),
       }, controller.signal, (delta) => {
         if (!streamed) performance.measure('website-chat:first-text', { start: started });
         armTimeout();
@@ -260,27 +326,33 @@ export default function PublicWidgetPage() {
       if (err.code === 'widget_session_expired') {
         setExpired(true);
       } else if (err.code !== 'widget_choice_expired' && !(confirmationId && err.code === 'conflict')) {
-        setRetry({ id, message, confirmationId, choiceId });
+        setRetry({ id, message, confirmationId, choiceId, clip, voiceStarted });
       }
     } finally {
       if (frame) cancelAnimationFrame(frame);
       window.clearTimeout(timeout);
       performance.measure('website-chat:response', { start: started });
+      if (voiceStarted !== undefined) performance.measure('website-chat:voice-response', { start: voiceStarted });
       request.current = null;
       setSending(false);
     }
   }
 
-  const config = session?.config;
   const color = config?.primary_color || '#4F46E5';
   const secondary = config?.secondary_color || '#0F766E';
   const connected = !!session && !expired;
   const title = config?.title || 'Website chat';
   const avatar = config?.agent_avatar_url || config?.business_logo_url;
+  const capturing = voice.mode !== 'idle';
   return (
     <main className="chat" data-theme={config?.theme || 'light'} style={{
       '--primary': color, '--primary-ink': inkFor(color), '--secondary': secondary,
-    }} onKeyDown={(event) => { if (event.key === 'Escape') close(); }}>
+    }} onKeyDown={(event) => {
+      if (event.key === 'Escape') {
+        if (capturing) voice.cancel();
+        else close();
+      }
+    }}>
       <header className="chat-header">
         <Avatar url={config?.business_logo_url || avatar} className="brand-avatar" />
         <div className="identity">
@@ -311,22 +383,24 @@ export default function PublicWidgetPage() {
             {config.suggested_questions?.length > 0 && (
               <div className="suggestions" aria-label="Suggested questions">
                 {config.suggested_questions.map((question, index) => (
-                  <button key={index} type="button" disabled={!connected || sending}
+                  <button key={index} type="button" disabled={!connected || sending || capturing}
                     onClick={() => send(question)}>{question}<span aria-hidden="true">↗</span></button>
                 ))}
               </div>
             )}
           </div>
         )}
-        {messages.map((item) => <Message key={item.id} item={item} avatar={avatar} pending={pending}
-          activeOptions={activeOptions}
+        {messages.map((item) => <Message key={item.id} item={item} avatar={avatar} pending={capturing || sending ? null : pending}
+          activeOptions={capturing || sending ? null : activeOptions} busy={!connected || sending || capturing}
+          onRetryRecording={(clip) => sendRecording(clip, true)}
           onChoose={(option) => send(option.label, { choiceId: option.id })}
           onConfirm={(id) => send('Confirm request', { confirmationId: id })} />)}
         {error && (
           <div className="chat-error" role="alert">
             <p>{error}</p>
-            {retry && <button type="button" onClick={() => send(retry.message, {
+            {retry && <button type="button" disabled={sending || capturing} onClick={() => send(retry.message, {
               confirmationId: retry.confirmationId, choiceId: retry.choiceId, previous: retry,
+              clip: retry.clip, voiceStarted: retry.voiceStarted,
             })}>Retry</button>}
             {(!session || expired) && <button type="button" onClick={reset}>{expired ? 'New chat' : 'Try again'}</button>}
           </div>
@@ -334,7 +408,19 @@ export default function PublicWidgetPage() {
       </section>
       <span className="sr-only" role="status">{announcement}</span>
       <form className="composer" onSubmit={(event) => { event.preventDefault(); send(value); }}>
-        <div className="composer-field">
+        {capturing && <div className="voice-composer">
+          <span className="voice-recording" role="status">
+            {voice.mode === 'permission' ? 'Waiting for microphone access…'
+              : <><span className="recording-dot" /> Recording <span aria-hidden="true">{durationLabel(voice.seconds)}</span></>}
+          </span>
+          <div className="voice-actions">
+            <button type="button" className="voice-link" disabled={sending} onClick={voice.cancel}>
+              Cancel
+            </button>
+            {voice.mode === 'recording' && <button type="button" className="primary" onClick={voice.stop}>Stop recording</button>}
+          </div>
+        </div>}
+        {!capturing && <div className="composer-field">
           <textarea rows={1} aria-label="Your message" placeholder="Write a message…" value={value}
             maxLength={4000} disabled={!connected}
             onChange={(event) => setValue(event.target.value)}
@@ -344,9 +430,13 @@ export default function PublicWidgetPage() {
                 send(value);
               }
             }} />
+          {config?.voice_input_enabled && <button type="button" className="voice-mic" aria-label="Record a voice message"
+            title="Record a voice message" disabled={!connected || sending} onClick={() => { setError(''); voice.start(); }}>
+            <MicrophoneIcon />
+          </button>}
           <button type="submit" className="primary send" aria-label="Send message" title="Send message"
             disabled={!connected || !value.trim() || sending}>↑</button>
-        </div>
+        </div>}
       </form>
     </main>
   );

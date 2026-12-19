@@ -50,6 +50,7 @@ def category(exc, fallback="execution_failed"):
 class Trace:
     def __init__(self, channel):
         self.id, self.channel = uuid4().hex, channel
+        self.intelligence = []
         self.started = perf_counter()
         self.occurred_at = datetime.now(timezone.utc)
         self.identity = dict.fromkeys(("business_id", "agent_id", "conversation_id", "deployment_id"))
@@ -76,6 +77,12 @@ class Trace:
 
 
 current: ContextVar[Trace | None] = ContextVar("platform_trace", default=None)
+
+
+def intelligence(decision, **metadata):
+    trace = current.get()
+    if trace is not None and len(trace.intelligence) < 20:
+        trace.intelligence.append({"decision": decision, **metadata})
 
 
 def bind(*, db=None, business_id=None, agent_id=None, conversation_id=None, deployment_id=None):
@@ -126,6 +133,7 @@ class ProviderCall:
         self.provider_request_id = None
         self.provider_completion_id = None
         self.first_token_ms = None
+        self.audio_seconds = None
 
     def observe(self, response):
         self.model = identifier(getattr(response, "model", None)) or self.model
@@ -138,6 +146,9 @@ class ProviderCall:
         embedding = self.operation.endswith("_embedding")
         input_tokens = _token(getattr(self.usage, "prompt_tokens", None))
         output_tokens = _token(getattr(self.usage, "completion_tokens", None))
+        if self.operation.startswith("voice_"):
+            input_tokens = _token(getattr(self.usage, "input_tokens", None))
+            output_tokens = _token(getattr(self.usage, "output_tokens", None))
         cached = _token(getattr(getattr(self.usage, "prompt_tokens_details", None), "cached_tokens", None))
         return {
             "provider": "openai", "model": self.model, "operation": self.operation,
@@ -148,6 +159,7 @@ class ProviderCall:
             "usage_available": input_tokens is not None and (embedding or output_tokens is not None),
             "duration_ms": millis(self.started), "first_token_ms": self.first_token_ms,
             "success": error is None, "error_category": error,
+            **({"audio_seconds": self.audio_seconds} if self.audio_seconds is not None else {}),
         }
 
 

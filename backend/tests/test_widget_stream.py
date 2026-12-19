@@ -7,7 +7,7 @@ import pytest
 
 from app.api.routes.public_widget import get_widget_rag_factory
 from app.dependencies.rag import get_rag_service
-from app.services.rag_service import RagService
+from app.schemas.rag import RagQueryOut
 from tests.conftest import ALLOWED_ORIGIN, bearer
 from tests.test_agents import FakeRag, create_agent
 from tests.test_website_deployments import create_deployment, initialize, send
@@ -25,23 +25,30 @@ class ModelStream:
 
 
 class StreamingRag(FakeRag):
-    answer_context = staticmethod(RagService.answer_context)
-
     def __init__(self):
         super().__init__()
         self.settings.openai_chat_model = "test-model"
         self.openai = SimpleNamespace(chat=SimpleNamespace(completions=self))
         self.chunks = []
         self.requests = []
+        self.answer_text = ""
 
     def create(self, **request):
         self.requests.append(request)
+        if self.chunks is None:
+            return super().create(**request)
         return ModelStream(
             [SimpleNamespace(choices=[SimpleNamespace(delta=delta)]) for delta in self.chunks]
         )
 
     def answer(self, *pieces):
-        self.chunks = [SimpleNamespace(content=piece, tool_calls=None) for piece in pieces]
+        self.answer_text = "".join(pieces)
+        self.chunks = None
+
+    def generate_answer(self, question, sources, **kwargs):
+        if not self.answer_text:
+            return super().generate_answer(question, sources, **kwargs)
+        return RagQueryOut(answer=self.answer_text, sources=sources, sufficient_context=True)
 
     def choose(self, tool_name, **arguments):
         parts = json.dumps(arguments)
@@ -53,6 +60,11 @@ class StreamingRag(FakeRag):
                 index=0, function=SimpleNamespace(name=None, arguments=parts[2:])
             )]),
         ]
+        if tool_name == "prepare_order":
+            intent = "order_edit" if arguments.get("edits") else "order_creation"
+            self.chunks.append(SimpleNamespace(content=None, tool_calls=[SimpleNamespace(
+                index=1, function=SimpleNamespace(name="route_conversation", arguments=json.dumps({"intents": [intent]})),
+            )]))
 
 
 def setup(client, business, **branding):
@@ -104,12 +116,12 @@ def test_stream_preserves_scope_and_public_branding(client, make_business):
     assert session["config"]["suggested_questions"] == ["When are you open?"]
     rag.answer("We close at ", "**5 PM**.")
     events = stream(client, session, "When are you open?")
-    assert [event["type"] for event in events] == ["delta", "delta", "done"]
+    assert [event["type"] for event in events] == ["delta", "done"]
     assert events[-1]["answer"] == "We close at **5 PM**."
     assert events[-1]["sources"] == [{
         "title": "Opening hours", "document_name": None, "excerpt": "Open daily from 9 AM to 5 PM.",
     }]
-    assert "tools" not in rag.requests[0]
+    assert [tool["function"]["name"] for tool in rag.requests[0]["tools"]] == ["route_conversation"]
     assert rag.searched_businesses == [business["id"]]
     client.patch(
         f"/api/v1/businesses/{business['id']}/website-deployments/{deployment['deployment_id']}",
@@ -134,7 +146,8 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
     assert cors.status_code == 200
 
     rag.choose("check_menu", query="soup")
-    assert stream(client, session, "Is soup available?")[-1]["options"][0]["price"] == "USD 12.50"
+    lookup = stream(client, session, "Is soup available?")[-1]
+    assert "USD 12.50" in lookup["answer"] and lookup["options"] == []
     rag.choose("prepare_order", items=[{"item": "soup"}])
     result = stream(client, session, "I'd like soup")[-1]
     assert "How many" in result["answer"]
@@ -168,7 +181,7 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
     assert client.get(operations_url(business) + "/actions", headers=bearer("alice")).json() == []
     assert stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["type"] == "error"
     assert client.get(operations_url(other_business) + "/actions", headers=bearer("bob")).json() == []
-    assert len(rag.requests) == 1
+    assert len(rag.requests) == 2
 
 
 def test_reservation_draft_merges_fields_and_rechecks_capacity(client, make_business):
@@ -210,7 +223,8 @@ def test_order_price_change_and_model_confirmation_attempt_cannot_write(client, 
     settings_for(client, business, orders_enabled=True,
                  menu=[{"id": "soup", "name": "Soup", "price_minor": 1250}])
     rag.choose("create_order", items=[{"item": "soup", "quantity": 1}])
-    assert stream(client, session, "Order soup now")[-1]["type"] == "error"
+    rejected = stream(client, session, "Order soup now")[-1]
+    assert "isn't available" in rejected["answer"] and rejected["confirmation"] is None
     rag.choose("prepare_order", items=[{"item": "soup", "quantity": 1}])
     proposal = complete_contact(client, session, stream(client, session, "One soup")[-1])
     settings_for(client, business, orders_enabled=True,
@@ -233,15 +247,15 @@ def test_live_menu_and_reservation_tools_work_in_widget_and_dashboard(client, ma
     )
     rag.choose("prepare_order", items=[{"item": "chicken burgers", "quantity": 2}])
     ordered = stream(client, session, "I want to order two chicken burgers")[-1]
-    assert "2 × BBQ Chicken Burger" in ordered["confirmation"]["summary"]
-    assert rag.requests[-1]["tool_choice"]["function"]["name"] == "prepare_order"
+    assert "2 × BBQ Chicken Burger" in complete_contact(client, session, ordered)["summary"]
+    assert rag.requests[-1]["tool_choice"] == "required"
     assert rag.searched_businesses == []
 
     rag.choose("check_reservation_slots", date=day, guests=3)
     available = stream(client, session, "What slots are available?")[-1]
     assert f"{day} at 18:00" in available["answer"]
     assert "Asia/Karachi" in available["answer"]
-    assert rag.requests[-1]["tool_choice"]["function"]["name"] == "check_reservation_slots"
+    assert rag.requests[-1]["tool_choice"] == "required"
 
     rag.choose("prepare_reservation", name="Sam", date=day, time="19:00", guests=3)
     alternative = stream(client, session, "Book a table for Sam at 7pm")[-1]
@@ -258,8 +272,13 @@ def test_live_menu_and_reservation_tools_work_in_widget_and_dashboard(client, ma
         "message": "Three guests", "conversation_id": first.json()["conversation_id"],
     }, headers=bearer("alice"))
     assert preview.status_code == 200, preview.text
-    assert f"Sam · 3 guests · {day} at 18:00" in preview.json()["assistant_message"]["content"]
-    assert "Preview only" in preview.json()["assistant_message"]["content"]
+    assert "contact number" in preview.json()["assistant_message"]["content"]
+    preview_id = first.json()["conversation_id"]
+    reply = client.post(dashboard, json={"message": "+92 300 1234567", "conversation_id": preview_id}, headers=bearer("alice"))
+    assert "additional details" in reply.json()["assistant_message"]["content"]
+    reply = client.post(dashboard, json={"message": "None", "conversation_id": preview_id}, headers=bearer("alice"))
+    assert f"Sam · 3 guests · {day} at 18:00" in reply.json()["assistant_message"]["content"]
+    assert "Preview only" in reply.json()["assistant_message"]["content"]
 
     rag.choose("check_menu", query="chicken burgers")
     legacy = send(client, session["session_token"], message="Show the menu")
@@ -283,18 +302,19 @@ def test_saved_operations_distinguish_disabled_actions_and_ambiguous_items(clien
 
     settings_for(client, business, menu=menu, orders_enabled=True)
     ambiguous = stream(client, session, "I want to order one burger")[-1]
-    assert {option["label"] for option in ambiguous["options"]} == {"Chicken Burger", "Veggie Burger"}
+    assert "Chicken Burger" in ambiguous["answer"] and "Veggie Burger" in ambiguous["answer"]
+    assert ambiguous["options"] == []
     assert ambiguous["confirmation"] is None
 
 
 @pytest.mark.parametrize(
-    "selection", ["Chicken tikka large", "Tikka Pizza Large (003)", "003", "click", "legacy", "narrow"],
+    "selection", ["Chicken tikka large", "Tikka Pizza Large (003)", "003", "legacy", "narrow"],
 )
 def test_pizza_order_resolves_saved_choices_without_repeating_the_question(
     client, make_business, fake_db, selection,
 ):
     business = make_business()
-    rag, deployment, session = setup(client, business)
+    rag, _, session = setup(client, business)
     menu = [
         {"id": "001", "name": "Chicken Tikka Pizza Small", "price_minor": 800},
         {"id": "002", "name": "Chicken Tikka Pizza Medium", "price_minor": 1200},
@@ -304,28 +324,25 @@ def test_pizza_order_resolves_saved_choices_without_repeating_the_question(
     ]
     settings_for(client, business, menu=menu, orders_enabled=True)
     rag.choose("prepare_order", items=[{"item": "pizza"}])
-    choices = stream(client, session, "I want to order pizza.")[-1]["options"]
-    assert len(choices) == 4
-    assert next(option for option in choices if option["label"] == "Fajita · Large")["description"] == "Pizza · Crust: Thin"
-    large = next(option for option in choices if option["label"] == "Chicken Tikka Pizza Large")
-    assert large["price"] == "USD 16.00"
+    choices = stream(client, session, "I want to order pizza.")[-1]
+    assert choices["options"] == [] and "Fajita · Large" in choices["answer"]
+    assert "Chicken Tikka Pizza Large · USD 16.00" in choices["answer"]
     rag.answer("This turn should use the saved options rather than the model.")
 
     if selection == "legacy":
         state = next(doc["tool_state"] for doc in fake_db.docs.values() if doc.get("tool_state"))
+        old_id = "1" * 32
+        state["options"][0]["id"] = old_id
+        old_button = stream(client, session, "Chicken Tikka Pizza Small", choice_id=old_id)[-1]
+        assert old_button["code"] == "widget_choice_expired"
         state.pop("options")
         state.pop("choice_line")
         state["draft"]["items"][0]["item"] = "Chicken Tikka Pizza"
         chosen = stream(client, session, "003")[-1]
     elif selection == "narrow":
-        narrowed = stream(client, session, "Chicken tikka")[-1]["options"]
-        assert len(narrowed) == 3
-        chosen = stream(client, session, "Large")[-1]
-    elif selection == "click":
-        outsider = initialize(client, deployment["deployment_id"]).json()
-        invalid = stream(client, outsider, large["label"], choice_id=large["id"])[-1]
-        assert invalid["code"] == "widget_choice_expired"
-        chosen = stream(client, session, large["label"], choice_id=large["id"])[-1]
+        narrowed = stream(client, session, "Chicken tikka")[-1]
+        assert narrowed["options"] == [] and "Fajita" not in narrowed["answer"]
+        chosen = stream(client, session, "Large wala")[-1]
     else:
         chosen = stream(client, session, selection)[-1]
     assert "How many" in chosen["answer"]
@@ -360,11 +377,9 @@ def test_deals_use_configured_bundle_prices_and_recheck_component_availability(
     settings_for(client, business, menu=menu, deals=[deal], orders_enabled=True)
     rag.choose("check_deals")
     listed = stream(client, session, "Do you have any deals?")[-1]
-    assert rag.requests[-1]["tool_choice"]["function"]["name"] == "check_deals"
-    option = listed["options"][0]
-    assert option["price"] == "USD 19.00" and "2 × Cola" in option["description"]
-    stream(client, session, option["label"], choice_id=option["id"])
-    quote = complete_contact(client, session, stream(client, session, "One")[-1])
+    assert listed["options"] == [] and "USD 19.00" in listed["answer"] and "2 × Cola" in listed["answer"]
+    rag.choose("prepare_order", items=[{"item": "deal:pizza-meal", "quantity": 1}])
+    quote = complete_contact(client, session, stream(client, session, "I'll take one Pizza Meal Deal")[-1])
     assert "USD 19.00" in quote["summary"]
 
     menu[1]["available"] = False
@@ -372,13 +387,15 @@ def test_deals_use_configured_bundle_prices_and_recheck_component_availability(
     blocked = stream(client, session, "Confirm", confirmation_id=quote["id"])[-1]
     assert blocked["type"] == "error"
     assert not any("/website_actions/" in path for path in fake_db.docs)
-    assert stream(client, session, "Show all deals")[-1]["options"] == []
+    rag.choose("check_deals")
+    unavailable = stream(client, session, "Show all deals")[-1]
+    assert unavailable["options"] == [] and "no available deals" in unavailable["answer"]
 
     menu[1]["available"] = True
     settings_for(client, business, menu=menu, deals=[deal], orders_enabled=True)
-    option = stream(client, session, "Show all deals")[-1]["options"][0]
-    stream(client, session, option["label"], choice_id=option["id"])
-    quote = complete_contact(client, session, stream(client, session, "One")[-1])
+    assert "cleared" in stream(client, session, "Cancel")[0]["answer"]
+    rag.choose("prepare_order", items=[{"item": "deal:pizza-meal", "quantity": 1}])
+    quote = complete_contact(client, session, stream(client, session, "Order one Pizza Meal Deal")[-1])
     assert "Pickup order placed" in stream(client, session, "Confirm", confirmation_id=quote["id"])[-1]["answer"]
     receipt = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()[0]
     assert receipt["details"]["items"][0]["included_items"][1] == {

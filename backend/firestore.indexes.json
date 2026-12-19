@@ -249,6 +249,16 @@
       ]
     },
     {
+      "collectionGroup": "website_voice_turns",
+      "fieldPath": "expires_at",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
       "collectionGroup": "website_widget_rate_limits",
       "fieldPath": "expires_at",
       "indexes": [

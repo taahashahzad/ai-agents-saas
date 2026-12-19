@@ -91,7 +91,7 @@ export default function AgentPlayground({ businessId, agent }) {
   const submit = async (event) => {
     event.preventDefault();
     const text = message.trim();
-    if (!text || sending) return;
+    if (!text || sending || isWhatsApp) return;
     setSending(true);
     setError('');
     try {
@@ -130,9 +130,10 @@ export default function AgentPlayground({ businessId, agent }) {
     }
   };
 
+  const isWhatsApp = conversations.some((item) => item.conversation_id === conversationId && item.channel === 'whatsapp');
   const historyOptions = conversations.map((item) => ({
     value: item.conversation_id,
-    label: `${item.channel === 'website' ? 'Website · ' : ''}${formatDate(item.updated_at)} · ${item.last_message_preview || 'Conversation'}`,
+    label: `${item.channel === 'whatsapp' ? 'WhatsApp · ' : item.channel === 'website' ? 'Website · ' : ''}${formatDate(item.updated_at)} · ${item.last_message_preview || 'Conversation'}`,
   }));
 
   return (
@@ -205,13 +206,13 @@ export default function AgentPlayground({ businessId, agent }) {
           id={`agent-message-${agent.agent_id}`}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
-          placeholder="Ask your agent a question"
+          placeholder={isWhatsApp ? 'Continue this chat in WhatsApp' : 'Ask your agent a question'}
           maxLength={4000}
           required
-          disabled={sending}
+          disabled={sending || isWhatsApp}
           className="min-w-0 flex-1"
         />
-        <Button type="submit" loading={sending} disabled={!message.trim()}>
+        <Button type="submit" loading={sending} disabled={!message.trim() || isWhatsApp}>
           Send
         </Button>
       </form>

@@ -58,6 +58,8 @@ def catalog() -> tuple[Rate, ...]:
 
 
 def estimate(usage: dict, day: date, rates: tuple[Rate, ...] | None = None) -> tuple[int | None, dict | None]:
+    if usage["operation"].startswith("voice_"):
+        return None, None  # Audio and text modalities require distinct prices.
     active = max(
         (rate for rate in (catalog() if rates is None else rates)
          if (rate.provider, rate.model) == (usage["provider"], usage["model"]) and rate.effective <= day),

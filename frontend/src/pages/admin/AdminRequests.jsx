@@ -144,6 +144,12 @@ export function AdminRequestDetail() {
           </li>)}
         </ol>
       </section>
+      {!!data.intelligence?.length && <Table title="Agent decisions" rows={data.intelligence} columns={[
+        ['Decision', (row) => labels(row.decision)],
+        ['Intent or tool', (row) => row.intents?.map(labels).join(', ') || (row.tool ? labels(row.tool) : '—')],
+        ['Result', (row) => row.reason ? labels(row.reason) : row.success == null ? '—' : row.success ? 'Successful' : 'Failed'],
+        ['Time', (row) => format.ms(row.duration_ms)],
+      ]} />}
       <Table title="Provider operations" columns={usageColumns} rows={data.usage.items} rowKey={(row) => row.usage_id}
         footer={<Pages data={data.usage} onChange={setPage} />} />
       <TraceRag retrievals={data.retrievals} />

@@ -346,11 +346,10 @@ Use the terminal answer to replace any provisional text. Failures before
 streaming use the usual HTTP error shape. Stream failures end with
 `{"type":"error","code":"...","message":"..."}`.
 
-A catalog reply can include priced `options` with `id`, `label`, `price`, and
-`description`. To select an option, send its `choice_id` with the current
-session token, origin, and message. The ID refers to an option in that
-conversation's draft. Visitors can also type the menu ID or variant name.
-Selecting an option prepares the order and prompts for a missing quantity.
+Menu and deal replies display names, prices, and variants as chat text. Visitors
+order or clarify variants by writing their choice in the conversation. Clinic
+appointment replies can still include selectable times. To select a time, send
+its `choice_id` with the current session token, origin, and message.
 
 For a prepared action, `confirmation` contains an `id` and a customer-visible
 `summary`. After the visitor explicitly confirms the summary, send the same
@@ -371,8 +370,9 @@ applies to the restaurant's active website deployments. Firestore paths are
 and `businesses/{business_id}/website_actions/{id}` for receipts. The conversation
 document holds the current draft. Existing deployments gain branding defaults
 and keep their existing documents. These additions require no new Firestore
-indexes or client rules. Orders are pickup requests recorded for staff
-fulfillment. Payments, external POS systems, and external booking calendars
+indexes or client rules. Pickup and optional delivery orders are recorded for
+staff fulfillment. Enable delivery and set its fee in **Order and booking settings**.
+Delivery checkout collects a name and address. Payments, external POS systems, and external booking calendars
 would require separate integrations.
 
 Deals have a fixed price and refer to existing menu items and quantities.
@@ -398,13 +398,53 @@ The server selects tools from the stored business category for each turn and
 rechecks it at confirmation. Owners and admins can manage the matching
 operations page for their business. The website request list includes the visitor's
 contact number and any additional details. Clinics see pending and confirmed
-appointment requests. Restaurants see confirmed pickup orders and table reservations.
+appointment requests. Restaurants see confirmed orders and table reservations.
 The website agent requests a contact number and asks for any additional logistics
 before it displays the confirmation. Visitors can reply "none" to the logistics question.
 
 The dashboard playground and JSON chat route can look up saved menu items and
 available slots and preview an order or reservation. The streaming website
 widget submits a previewed action after visitor confirmation.
+
+### Agent routing and conversation preferences
+
+Agent create/update accepts optional `intelligence` settings:
+`memory_enabled`, `disabled_tools`, and `human_contact`. Settings can remove
+tools from the existing business registry. Website confirmations recheck
+the current registry, so disabling an action invalidates an unfinished preview.
+
+Chats can combine independent read tools in one turn. Each turn can stage
+one verified order, reservation, or appointment request. Price and availability
+tools use live operation settings. The agent searches business knowledge only
+for questions that require it. The widget can check the most recent recorded
+order or booking in the same conversation, or a reference from that conversation.
+Status replies describe the saved record. Staff handle fulfillment updates and submitted changes.
+
+The agent reads the 15 most recent Firestore messages in chronological order.
+The conversation record keeps the existing validated action draft and a
+`missing_fields` list. Optional `conversation_memory` stores a language and reply
+style only in that conversation. Visitors can ask the agent to forget those
+preferences. Disabling the setting prevents old preferences from being loaded
+again when memory is re-enabled. The existing conversation deletion removes
+that conversation's preferences and messages. Anonymous widget sessions have
+no customer profile linkage.
+
+### Widget voice messages
+
+Widget sessions expose `voice_input_enabled`, `voice_max_duration_seconds`,
+and `voice_max_bytes`. Voice input requires the backend flag and the deployed
+agent's setting. Agent create/update accepts a `voice` object with
+`input_enabled` and transcription `language` (`auto`, `en`, or `ur`).
+Existing agents default to voice input off.
+
+| Method | Path under `/api/v1/public/widget` | Request and response |
+| --- | --- | --- |
+| POST | `/voice/transcribe` | Multipart fields `session_token`, `site_origin`, `voice_message_id` (32 lowercase hex characters), and `audio`. Returns `transcript` and `duration_seconds`. Retry the same file with the same ID. |
+| POST | `/chat/stream` | For a voice turn, add the same `voice_message_id` and supply the returned transcript in `message`. The regular NDJSON stream handles the turn. A completed voice turn replays its final event on retry. |
+
+An in-progress retry returns a conflict. Voice turn IDs are bound to a single
+widget conversation and cannot be combined with `confirmation_id` or
+`choice_id`. Transcription has per-session and per-IP rate limits.
 
 The iframe's browser referrer is checked against the exact allowlist on
 initialization and on every message. This check is an embedding restriction,

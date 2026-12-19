@@ -67,6 +67,8 @@ class ReservationSlot(StrictModel):
 
 class RestaurantSettings(StrictModel):
     orders_enabled: bool = False
+    delivery_enabled: bool = False
+    delivery_fee_minor: int = Field(default=0, strict=True, ge=0, le=100000000)
     reservations_enabled: bool = False
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     currency_decimals: Literal[0, 2, 3] = 2
@@ -108,6 +110,9 @@ class RestaurantSettings(StrictModel):
 
 class MenuSearch(StrictModel):
     query: Name | None = None
+    sort_by: Literal["lowest_price"] | None = None
+    reply_language: Literal["en", "ur", "ur-Latn"] = "en"
+    quantity: Annotated[int, Field(strict=True, ge=1, le=99)] | None = None
 
 
 class OrderLine(StrictModel):
@@ -116,7 +121,40 @@ class OrderLine(StrictModel):
 
 
 class OrderDraft(StrictModel, RequestContact):
+    fulfillment: Literal["pickup", "delivery"] | None = None
+    name: Name | None = None
+    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=250)] | None = None
     items: list[OrderLine] | None = Field(default=None, min_length=1, max_length=20)
+
+
+class OrderEdit(StrictModel):
+    operation: Literal["add", "remove", "replace", "set_quantity"]
+    item: Name
+    replacement: Name | None = None
+    quantity: Annotated[int, Field(strict=True, ge=1, le=99)] | None = None
+    split_quantity: Annotated[int, Field(strict=True, ge=1, le=99)] | None = None
+
+    @model_validator(mode="after")
+    def validate_operation(self):
+        if (self.operation == "replace") != (self.replacement is not None):
+            raise ValueError("Supply a replacement item only when replacing an item.")
+        if self.operation == "set_quantity" and self.quantity is None:
+            raise ValueError("Supply the new quantity.")
+        if self.operation == "remove" and self.quantity is not None:
+            raise ValueError("Remove an item or set its new quantity.")
+        if self.split_quantity is not None and (self.operation != "replace" or self.quantity is not None):
+            raise ValueError("Use split_quantity only to replace some units of an item.")
+        return self
+
+
+class OrderInput(OrderDraft):
+    edits: list[OrderEdit] | None = Field(default=None, min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_edits(self):
+        if self.items is not None and self.edits is not None:
+            raise ValueError("Supply either a full item list or changes to the existing order.")
+        return self
 
 
 class ReservationDraft(StrictModel, RequestContact):

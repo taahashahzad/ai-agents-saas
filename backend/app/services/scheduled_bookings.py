@@ -1,5 +1,6 @@
 """Clinic appointments backed by doctor-specific schedules."""
 from dataclasses import dataclass
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import islice
 from zoneinfo import ZoneInfo
@@ -19,16 +20,12 @@ class BookingCategory:
     directory_tool: str
     slots_tool: str
     prepare_tool: str
-    availability_intent: str
-    booking_intent: str
 
 
 CATEGORIES = {
     "clinic": BookingCategory(
         "clinic", "clinic appointment", "doctor", "list_clinic_providers",
         "check_clinic_appointment_slots", "prepare_clinic_appointment",
-        r"\b(?:appointment availability|appointment slots|available appointments|when is (?:dr\.?|doctor))\b",
-        r"\b(?:book|schedule|make|need|want)\b[^.!?]*\bappointment\b",
     ),
 }
 
@@ -145,14 +142,15 @@ def _describe(settings, draft, resource, slot):
 
 def _prepare(db, business_id, settings, draft, category):
     if not settings.enabled or draft.date is None or draft.time is None:
-        return _offer_slots(db, business_id, settings, draft, category, alternative=True)
+        missing = tuple(field for field in ("date", "time", "name") if getattr(draft, field) is None)
+        return replace(_offer_slots(db, business_id, settings, draft, category, alternative=True), missing_fields=missing)
     slots = list(islice(_available_slots(db, business_id, settings, draft, category), 2))
     if len(slots) != 1:
         return _offer_slots(db, business_id, settings, draft, category, alternative=True)
     slot, resource = slots[0]
     draft.resource = resource.id
     if not draft.name:
-        return ToolResult(f"What name should I put on the {category.label}?")
+        return ToolResult(f"What name should I put on the {category.label}?", missing_fields=("name",))
     details, summary = _describe(settings, draft, resource, slot)
     return ToolResult(summary, details=details)
 
@@ -377,11 +375,13 @@ def build_registry(db, business_id, category, transaction=None):
         WidgetTool(
             category.directory_tool, f"Look up configured {category.resource_label} names and descriptions.",
             DirectorySearch, lambda db, business_id, settings, args: _directory(settings, args.query, category),
+            intent="business_information", parallel_safe=True,
         ),
         WidgetTool(
             category.slots_tool, f"Show available {category.label} times. {clock} Omit unknown filters.",
             SlotFilter, lambda db, business_id, settings, args: _offer_slots(db, business_id, settings, args, category),
-            explicit_intent=category.availability_intent, choice_tool=category.prepare_tool,
+            choice_tool=category.prepare_tool,
+            intent="availability", parallel_safe=True,
         ),
         WidgetTool(
             category.prepare_tool,
@@ -393,8 +393,9 @@ def build_registry(db, business_id, category, transaction=None):
             (lambda db, business_id, settings, draft, proposal, txn:
              _commit(db, business_id, settings, draft, proposal, txn, category)) if settings.enabled else None,
             "Clinic appointment request sent", receipt_status="pending",
-            explicit_intent=category.booking_intent, follow_up=_select_slot,
+            follow_up=_select_slot,
             success_note="Your requested time is held while the clinic reviews it. The clinic must confirm the appointment.",
+            intent="appointment",
         ),
     ]
     return settings, {tool.name: tool for tool in tools}

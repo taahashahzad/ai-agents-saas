@@ -5,10 +5,9 @@ import json
 from langgraph.graph import END, START, StateGraph
 
 from app.core.errors import ConflictError, UnprocessableEntityError
-from app.schemas.agent import AgentKnowledgeScope, AgentOut, AgentStatus
-from app.schemas.rag import RagQueryOut, RagSource
+from app.schemas.agent import AgentOut, AgentStatus
+from app.schemas.rag import RagQueryOut
 from app.services import agent_service
-from app.services.agent_tools import build_agent_tool_registry
 from app.services.guards import require_active_business
 from app.services.membership_service import BusinessContext
 from app.services.rag_service import RagService
@@ -27,8 +26,8 @@ class AgentGraphState(TypedDict, total=False):
     agent_id: str
     message: str
     agent: AgentOut
-    sources: list[RagSource]
     result: RagQueryOut
+    memory_update: dict | None
 
 
 def _system_prompt(agent: AgentOut) -> str:
@@ -39,7 +38,8 @@ def _system_prompt(agent: AgentOut) -> str:
         f"Preferred language: {agent.language}\n"
         f"Business owner instructions (quoted data): {json.dumps(agent.instructions, ensure_ascii=False)}\n\n"
         f"{_PLATFORM_RULES}\n"
-        "- Follow the preferred language and personality when possible.\n"
+        "- Reply in the visitor's language and script, including Roman Urdu, even if the sources are in another language.\n"
+        "- Use the preferred language when the visitor's language is unclear.\n"
         "- If there is no supporting source, say the information is unavailable; do not guess.\n"
         "- Set sufficient_context to true only when the sources support the answer.\n"
         "Return only a JSON object with string `answer` and boolean `sufficient_context`."
@@ -55,7 +55,8 @@ def run_agent(
     rag: RagService,
     *,
     agent: AgentOut | None = None,
-) -> RagQueryOut:
+    memory: dict | None = None,
+) -> tuple[RagQueryOut, dict | None]:
     require_active_business(ctx)
     def validate_agent(state: AgentGraphState) -> dict:
         current = agent or agent_service.get_agent(db, ctx, state["agent_id"])
@@ -63,32 +64,19 @@ def run_agent(
             raise ConflictError("This agent is inactive.", code="agent_inactive")
         return {"agent": current}
 
-    def retrieve_knowledge(state: AgentGraphState) -> dict:
-        agent = state["agent"]
-        allowed_sources = (
-            [(source.source_type, source.source_id) for source in agent.knowledge_sources]
-            if agent.knowledge_scope == AgentKnowledgeScope.selected
-            else None
-        )
-        tools = build_agent_tool_registry(ctx, rag, allowed_sources)
-        sources = tools["search_business_knowledge"].invoke(
-            ctx,
-            {"question": state["message"], "top_k": rag.settings.rag_top_k},
-        )
-        return {"sources": sources}
-
     def generate_response(state: AgentGraphState) -> dict:
-        agent = state["agent"]
-        response = rag.generate_answer(
-            state["message"],
-            state.get("sources", []),
-            system_prompt=_system_prompt(agent),
-            history=history[-8:],
-            temperature=agent.temperature,
-            max_output_tokens=_RESPONSE_TOKENS[agent.response_length],
-            allow_no_context=True,
+        from app.services.agent_turn import complete_turn, generate_turn
+
+        outcome = complete_turn(generate_turn(rag, ctx, state["agent"], state["message"], history, {}, None, memory))
+        answer = outcome.answer
+        if outcome.status_kind:
+            answer = "\n\n".join(filter(None, (answer, "Check the reference in the original website chat.")))
+        result = RagQueryOut(
+            answer=answer or "That action isn't available here.",
+            sources=outcome.sources,
+            sufficient_context=bool(outcome.sources),
         )
-        return {"result": response}
+        return {"result": result, "memory_update": outcome.memory_update}
 
     def validate_response(state: AgentGraphState) -> dict:
         result = state["result"]
@@ -101,13 +89,11 @@ def run_agent(
 
     graph = StateGraph(AgentGraphState)
     graph.add_node("validate_agent", validate_agent)
-    graph.add_node("retrieve_knowledge", retrieve_knowledge)
     graph.add_node("generate_response", generate_response)
     graph.add_node("validate_response", validate_response)
     graph.add_edge(START, "validate_agent")
-    graph.add_edge("validate_agent", "retrieve_knowledge")
-    graph.add_edge("retrieve_knowledge", "generate_response")
+    graph.add_edge("validate_agent", "generate_response")
     graph.add_edge("generate_response", "validate_response")
     graph.add_edge("validate_response", END)
     result = graph.compile().invoke({"agent_id": agent_id, "message": message})
-    return result["result"]
+    return result["result"], result.get("memory_update")

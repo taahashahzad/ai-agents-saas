@@ -12,7 +12,9 @@ _business = _root + r"businesses/[^/]+/"
 _tracked = [
     ("POST", re.compile(_root + r"public/widget/chat/stream"), "widget_stream"),
     ("POST", re.compile(_root + r"public/widget/chat"), "widget_chat"),
+    ("POST", re.compile(_root + r"public/widget/voice/transcribe"), "widget_voice_transcribe"),
     ("POST", re.compile(_root + r"public/widget/[^/]+/sessions"), "widget_session"),
+    ("POST", re.compile(_root + r"public/whatsapp/webhook/[^/]+"), "whatsapp_webhook"),
     ("POST", re.compile(_business + r"agents/[^/]+/chat"), "agent_chat"),
     ("POST", re.compile(_business + r"rag/query"), "rag_query"),
     ("POST", re.compile(_business + r"documents(?:/[^/]+/(?:index|reindex|retry))?"), "document_index"),

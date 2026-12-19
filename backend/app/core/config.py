@@ -58,6 +58,13 @@ class Settings:
     rag_min_score: float = 0.2
     telemetry_enabled: bool = True
     telemetry_retention_days: int = 120
+    voice_input_enabled: bool = False
+    voice_max_duration_seconds: int = 60
+    voice_max_bytes: int = 5 * 1024 * 1024
+    voice_transcription_model: str = "gpt-transcribe"
+    evolution_api_url: str | None = None
+    evolution_api_key: str | None = field(default=None, repr=False)
+    evolution_webhook_base_url: str | None = None
 
     @property
     def is_production(self) -> bool:
@@ -132,4 +139,11 @@ def get_settings() -> Settings:
         rag_min_score=min_score,
         telemetry_enabled=_bool(os.getenv("TELEMETRY_ENABLED"), default=True),
         telemetry_retention_days=min(365, max(1, int(os.getenv("TELEMETRY_RETENTION_DAYS", "120")))),
+        voice_input_enabled=_bool(os.getenv("VOICE_INPUT_ENABLED")),
+        voice_max_duration_seconds=min(120, max(5, int(os.getenv("VOICE_MAX_DURATION_SECONDS", "60")))),
+        voice_max_bytes=min(15, max(1, int(os.getenv("VOICE_MAX_FILE_SIZE_MB", "5")))) * 1024 * 1024,
+        voice_transcription_model=_env("VOICE_TRANSCRIPTION_MODEL") or "gpt-transcribe",
+        evolution_api_url=_env("EVOLUTION_API_URL"),
+        evolution_api_key=_env("EVOLUTION_API_KEY"),
+        evolution_webhook_base_url=_env("EVOLUTION_WEBHOOK_BASE_URL"),
     )

@@ -11,6 +11,10 @@ class PublicWidgetInitIn(BaseModel):
     site_origin: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=500)]
 
 
+WidgetSessionToken = Annotated[str, StringConstraints(strip_whitespace=True, min_length=32, max_length=128)]
+WidgetActionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
 class PublicWidgetConfig(WidgetBranding):
     deployment_id: str
     title: str
@@ -19,6 +23,9 @@ class PublicWidgetConfig(WidgetBranding):
     position: WidgetPosition
     language: str
     business_name: str = ""
+    voice_input_enabled: bool = False
+    voice_max_duration_seconds: int = 60
+    voice_max_bytes: int = 5 * 1024 * 1024
 
 
 class PublicWidgetSessionOut(BaseModel):
@@ -27,21 +34,24 @@ class PublicWidgetSessionOut(BaseModel):
     config: PublicWidgetConfig
 
 
-class PublicWidgetChatIn(BaseModel):
+class PublicWidgetSessionIn(PublicWidgetInitIn):
     model_config = ConfigDict(extra="forbid")
-    session_token: Annotated[str, StringConstraints(strip_whitespace=True, min_length=32, max_length=128)]
-    site_origin: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=500)]
+    session_token: WidgetSessionToken
+
+
+class PublicWidgetChatIn(PublicWidgetSessionIn):
     message: ChatMessage
 
 
 class PublicWidgetStreamIn(PublicWidgetChatIn):
-    confirmation_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
-    choice_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
+    confirmation_id: WidgetActionId | None = None
+    choice_id: WidgetActionId | None = None
+    voice_message_id: WidgetActionId | None = None
 
     @model_validator(mode="after")
     def one_action(self):
-        if self.choice_id and self.confirmation_id:
-            raise ValueError("Choose an option or confirm a request, one at a time.")
+        if sum(item is not None for item in (self.choice_id, self.confirmation_id, self.voice_message_id)) > 1:
+            raise ValueError("Send one chat action at a time.")
         return self
 
 

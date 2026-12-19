@@ -30,7 +30,18 @@ async function loadAllPages(fetchPage, signal) {
   return items;
 }
 
-export default function AgentConfigModal({ businessId, agent, onClose, onSaved }) {
+const toolsByBusiness = {
+  restaurant: [
+    ['check_menu', 'Menu lookup'], ['check_deals', 'Deal lookup'], ['prepare_order', 'Pickup requests'],
+    ['check_reservation_slots', 'Table availability'], ['prepare_reservation', 'Reservation requests'],
+  ],
+  clinic: [
+    ['list_clinic_providers', 'Doctor directory'], ['check_clinic_appointment_slots', 'Appointment availability'],
+    ['prepare_clinic_appointment', 'Appointment requests'],
+  ],
+};
+
+export default function AgentConfigModal({ businessId, businessType, agent, onClose, onSaved }) {
   const [values, setValues] = useState({
     name: agent?.name || '',
     description: agent?.description || '',
@@ -44,6 +55,8 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
     response_length: agent?.response_length || 'standard',
     knowledge_scope: agent?.knowledge_scope || 'all',
     knowledge_sources: agent?.knowledge_sources || [],
+    voice: { input_enabled: agent?.voice?.input_enabled ?? false, language: agent?.voice?.language ?? 'auto' },
+    intelligence: agent?.intelligence || { memory_enabled: false, disabled_tools: [], human_contact: '' },
   });
   const [sources, setSources] = useState([]);
   const [loadingSources, setLoadingSources] = useState(true);
@@ -51,6 +64,10 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
+  const setVoice = (key, value) =>
+    setValues((current) => ({ ...current, voice: { ...current.voice, [key]: value } }));
+  const setIntelligence = (key, value) =>
+    setValues((current) => ({ ...current, intelligence: { ...current.intelligence, [key]: value } }));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -235,6 +252,41 @@ export default function AgentConfigModal({ businessId, agent, onClose, onSaved }
           rows={2}
           maxLength={1000}
         />
+        <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3" disabled={saving}>
+          <legend className="px-1 text-sm font-semibold text-slate-900">Website chat voice</legend>
+          <div className="flex flex-wrap gap-4">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={values.voice.input_enabled}
+                onChange={(event) => setVoice('input_enabled', event.target.checked)} />
+              Allow voice messages
+            </label>
+          </div>
+          {values.voice.input_enabled && <Select id="agent-voice-language" label="Recording language"
+              value={values.voice.language} onChange={(event) => setVoice('language', event.target.value)}
+              options={[{ value: 'auto', label: 'Detect automatically' }, { value: 'en', label: 'English' }, { value: 'ur', label: 'Urdu' }]} />}
+        </fieldset>
+        <details className="rounded-lg border border-slate-200">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-slate-900">Conversation and tools</summary>
+          <div className="space-y-3 p-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={values.intelligence.memory_enabled}
+                onChange={(event) => setIntelligence('memory_enabled', event.target.checked)} />
+              Remember language and reply style within a chat
+            </label>
+            <Input id="agent-human-contact" label="Phone number for human assistance"
+              type="tel" maxLength={30} value={values.intelligence.human_contact}
+              onChange={(event) => setIntelligence('human_contact', event.target.value)} />
+            {(toolsByBusiness[businessType] || []).map(([key, label]) => {
+              const disabled = values.intelligence.disabled_tools;
+              return <label key={key} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={!disabled.includes(key)}
+                  onChange={(event) => setIntelligence('disabled_tools',
+                    event.target.checked ? disabled.filter((name) => name !== key) : [...disabled, key])} />
+                {label}
+              </label>;
+            })}
+          </div>
+        </details>
         <div className="grid gap-4 sm:grid-cols-3">
           <Select
             id="agent-model"

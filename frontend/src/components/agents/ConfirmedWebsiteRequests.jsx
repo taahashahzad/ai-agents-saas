@@ -16,6 +16,7 @@ const labels = {
 const statusLabels = { pending: 'Awaiting confirmation', received: 'Received', confirmed: 'Confirmed' };
 
 function requestLabel(request) {
+  if (request.kind === 'prepare_order' && request.details?.fulfillment === 'delivery') return 'Delivery order';
   return labels[request.kind] || 'Website request';
 }
 
@@ -37,6 +38,9 @@ function RequestDetails({ kind, details }) {
         </li>
       ))}</ul>
       <p>{details.currency} {(details.total_minor / 10 ** details.currency_decimals).toFixed(details.currency_decimals)}</p>
+      {details.name && <p>{details.name}</p>}
+      {details.address && <p className="whitespace-pre-wrap break-words">Delivery address {details.address}</p>}
+      {details.fulfillment === 'delivery' && <p>Delivery fee {details.currency} {(details.delivery_fee_minor / 10 ** details.currency_decimals).toFixed(details.currency_decimals)}</p>}
     </> : <>
       <p>{details.name} · {details.resource_name || `${details.guests} guests`}</p>
       <p>{details.date} at {details.time.slice(0, 5)} ({details.timezone})</p>
@@ -158,7 +162,7 @@ export default function ConfirmedWebsiteRequests({ businessId, category, canMana
       <div className="space-y-4">
         {confirming ? (
           <p className="text-sm text-slate-600">{selected.kind === 'prepare_order'
-            ? 'This pickup order will be removed from the confirmed requests list.'
+            ? 'This order will be removed from the confirmed requests list.'
             : pending ? 'This request will be deleted and the held time will become available again.'
               : 'This booking will be deleted and its capacity will become available again.'}</p>
         ) : (

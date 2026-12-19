@@ -66,6 +66,7 @@ export const ENDPOINTS = {
     `${API_PREFIX}/businesses/${enc(businessId)}/website-deployments/${enc(deploymentId)}`,
   websiteDeploymentStatus: (businessId, deploymentId) =>
     `${API_PREFIX}/businesses/${enc(businessId)}/website-deployments/${enc(deploymentId)}/status`,
+  whatsappIntegration: (businessId) => `${API_PREFIX}/businesses/${enc(businessId)}/integrations/whatsapp`,
   publicWidgetSession: (deploymentId) =>
     `${API_PREFIX}/public/widget/${enc(deploymentId)}/sessions`,
   publicWidgetChat: `${API_PREFIX}/public/widget/chat`,

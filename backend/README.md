@@ -370,6 +370,34 @@ also deletes its linked website deployments, immediately revoking their visitor 
 omit internal business, agent, and vector identifiers. Firebase, OpenAI, Qdrant, and R2 credentials are never sent
 to the browser. Deleting or deactivating a deployment immediately prevents its existing sessions from continuing.
 
+### Website voice messages
+
+Install the backend requirements, including PyAV. Set `VOICE_INPUT_ENABLED=true`
+on the backend alongside the existing `OPENAI_API_KEY`. Under **AI Agents ? Edit
+? Website chat voice**, enable voice messages and choose the recording language.
+Reload the widget after saving.
+
+Stopping a recording sends it automatically. The visitor sees the voice message
+and its transcription status in the chat while the backend validates the audio
+container, codec, decoded duration, and byte size. The transcript goes through
+the existing chat stream, which saves an ordinary user message and a text reply.
+The server transcribes WebM/Opus, Ogg, MP4/AAC, and WAV audio. Turn IDs deduplicate
+retries for the life of a widget session. Recordings stay in browser memory for
+playback, and the expiration cleanup job clears temporary server-side voice turn
+records.
+
+The default model is `gpt-transcribe`. Transcription adds an OpenAI Audio API
+charge. Audio duration, reported provider usage, and processing time appear
+in telemetry.
+
+To test, serve the widget and its allowed host page over HTTPS. Load the current
+embed script, allow microphone access, record a message, and stop. Check that
+the voice bubble appears while transcription runs, then shows the transcript and
+a text reply. Try a typed follow-up and cancel a second recording to verify both
+flows. If the host sets a microphone Permissions Policy, allow the widget origin.
+Run `python -m pytest tests/test_widget_voice.py tests/test_widget_stream.py`
+from `backend` and `node --test tests/recording.test.js` from `frontend`.
+
 #### Manual website-chat test
 
 1. Deploy Firestore indexes with `firebase deploy --only firestore:indexes`.

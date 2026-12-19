@@ -2,9 +2,9 @@
 from app.core.errors import ConflictError
 from app.schemas.agent import AgentOut, AgentStatus
 from app.schemas.conversation import AgentChatIn, AgentChatOut
-from app.services import agent_service, conversation_service, widget_tools
+from app.services import agent_intelligence, agent_service, conversation_service, widget_tools
 from app.services.agent_orchestrator import run_agent
-from app.services.agent_turn import generate_turn
+from app.services.agent_turn import complete_turn, direct_turn, generate_turn
 from app.services.guards import require_active_business
 from app.services.membership_service import BusinessContext
 from app.services.rag_service import RagService
@@ -34,29 +34,51 @@ def chat_agent(
     )
     if loaded:
         telemetry.bind(conversation_id=loaded[0].id)
-    history = conversation_service.history_for(loaded[0]) if loaded else []
-    settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business)
-    state = None
-    if registry:
-        previous = loaded[1].get("preview_tool_state") if loaded else None
-        call = widget_tools.resolve_follow_up(settings, registry, previous, payload.message)
-        sources = []
-        if not call:
-            turn = generate_turn(rag, ctx, agent, payload.message, history, registry, previous)
-            try:
-                while True:
-                    next(turn)
-            except StopIteration as complete:
-                answer, sources, call = complete.value
-        if call:
-            answer, state = widget_tools.preview_tool(db, ctx, previous, settings, registry, *call)
+    record = loaded[1] if loaded else {}
+    if record.get("channel") == "whatsapp":
+        raise ConflictError("WhatsApp conversations accept replies through the connected number.")
+    previous = record.get("preview_tool_state")
+    memory = agent_intelligence.load_memory(agent, record)
+    language = agent_intelligence.action_language(payload.message, record.get("reply_language"))
+    direct = direct_turn(agent, payload.message, memory, previous, ctx.business.get("business_type"))
+    state = memory_update = None
+    sources = []
+    if direct:
+        answer, memory_update = direct.answer, direct.memory
+        language = direct.reply_language or language
+        if direct.clear_draft:
+            state = {}
     else:
-        response = run_agent(db, ctx, agent_id, payload.message, history, rag, agent=agent)
+        history = conversation_service.history_for(loaded[0]) if loaded else []
+        settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business, agent=agent)
+    if not direct and registry:
+        call = widget_tools.resolve_follow_up(settings, registry, previous, payload.message)
+        answer, calls = "", [call] if call else []
+        if call:
+            telemetry.intelligence("intent", intents=[registry[call[0]].intent], strategy="follow_up")
+        if not call:
+            outcome = complete_turn(generate_turn(rag, ctx, agent, payload.message, history, registry, previous, memory,
+                                                  catalog=widget_tools.planning_catalog(settings, registry)))
+            answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
+            memory_update = outcome.memory_update
+            language = outcome.reply_language or language
+            if outcome.status_kind:
+                answer = "\n\n".join(filter(None, (answer, "Check the reference in the original website chat.")))
+            if outcome.clear_draft:
+                state = {}
+        if calls:
+            reply, state = widget_tools.preview_plan(db, ctx, previous, settings, registry, calls)
+            answer = "\n\n".join(filter(None, (answer, widget_tools.localize_action(reply, language))))
+    elif not direct:
+        response, memory_update = run_agent(db, ctx, agent_id, payload.message, history, rag, agent=agent, memory=memory)
         answer, sources = response.answer, response.sources
     with telemetry.stage("conversation_persistence"):
         result = conversation_service.persist_chat(
             db, ctx, agent_id, payload.message, answer, sources, payload.conversation_id,
             loaded_conversation=loaded, preview_state=state,
+            conversation_memory=memory_update,
+            reply_language=language,
         )
     telemetry.bind(conversation_id=result.conversation_id)
+    telemetry.intelligence("turn_completed", pending_confirmation=False)
     return result

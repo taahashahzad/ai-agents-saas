@@ -97,7 +97,7 @@ iframe { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
     frame = document.createElement('iframe');
     frame.title = 'Website chat';
     frame.referrerPolicy = 'origin';
-    frame.allow = 'clipboard-write';
+    frame.allow = 'clipboard-write; microphone';
     frame.hidden = true;
     frame.src = new URL('/widget.html?deployment=' + encodeURIComponent(deployment), app.origin).href;
     panel.append(frame);
@@ -120,6 +120,8 @@ iframe { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
       if (!frame) openedAt = performance.now();
       loadFrame();
       notifyOpen();
+    } else if (frame && mounted) {
+      frame.contentWindow.postMessage({ type: 'widget-hidden' }, app.origin);
     }
     if (restoreFocus) launcher.focus();
   }

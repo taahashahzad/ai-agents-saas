@@ -52,7 +52,7 @@ def test_clinic_widget_books_only_its_own_doctors(client, make_business):
     assert config["resources"][0]["name"] in option["label"] and "15:30" in option["label"]
     assert option["price"] == ""
     definitions = {tool["function"]["name"] for tool in rag.requests[-1]["tools"]}
-    assert definitions == {prepare, availability, "list_clinic_providers"}
+    assert definitions == {prepare, availability, "list_clinic_providers", "route_conversation"}
 
     # A stable option token belongs to a single visitor conversation.
     contender = initialize(client, deployment["deployment_id"]).json()
@@ -186,6 +186,7 @@ def test_doctors_have_independent_lengths_and_deleting_frees_the_appointment(cli
     assert initial["confirmation"] is None
     assert "contact number" in initial["answer"]
     assert "additional details" in stream(client, session, "03001234567")[-1]["answer"]
+    rag.choose("prepare_clinic_appointment", notes="Please use the accessible entrance.")
     proposal = stream(client, session, "Please use the accessible entrance.")[-1]["confirmation"]
     assert "30 minutes" in proposal["summary"]
     assert "Clinic appointment request sent" in stream(

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.core.errors import ForbiddenError
 from app.core.permissions import Permission, has_permission
 from app.services.membership_service import BusinessContext
+from app.services.agent_intelligence import Intent
 from app.services.rag_service import RagService, RagSource
 
 
@@ -44,6 +45,8 @@ class ToolResult:
     details: dict | None = None
     options: list[ToolOption] = field(default_factory=list)
     choice_line: int | None = None
+    missing_fields: tuple[str, ...] = ()
+    failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,10 +58,14 @@ class WidgetTool:
     commit: Callable | None = None
     success_label: str = ""
     receipt_status: str = "confirmed"
-    explicit_intent: str = ""
     choice_tool: str | None = None
     follow_up: Callable | None = None
     success_note: str = ""
+    intent: Intent = "custom"
+    parallel_safe: bool = False
+    direct_arguments: Callable[[str], dict | None] | None = None
+    update_draft: Callable[[object, dict, dict], BaseModel] | None = None
+    text_choices: bool = False
 
     def definition(self) -> dict:
         return {"type": "function", "function": {

@@ -18,7 +18,7 @@ DAILY = "platform_telemetry_daily"
 FEEDBACK = "platform_request_feedback"
 LATENCY_BOUNDS = (10, 25, 50, 100, 200, 350, 500, 750, 1000, 1500, 2000, 3000, 5000,
                   7500, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000, 240000, 480000)
-AI_CHANNELS = {"agent_chat", "widget_chat", "widget_stream", "rag_query"}
+AI_CHANNELS = {"agent_chat", "widget_chat", "widget_stream", "widget_voice_chat", "rag_query"}
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="platform-telemetry")
 _pending = BoundedSemaphore(256)
 _writer_health = Counter()
@@ -78,6 +78,18 @@ def _trace_counts(trace, latency):
     if trace.channel in AI_CHANNELS:
         counts.update(ai_requests=1, failed_requests=int(trace.failed))
         _duration(counts, "latency_ms", latency, distribution=True)
+    if trace.channel in {"agent_chat", "widget_chat", "widget_stream", "widget_voice_chat"}:
+        counts["conversation_turn_requests"] += 1
+    for event in trace.intelligence:
+        decision = event["decision"]
+        counts["intelligence_" + decision] += 1
+        if decision == "intent":
+            for intent in event["intents"]:
+                counts["intent_" + intent] += 1
+        if decision == "tool_prepared":
+            counts["intelligence_tool_success" if event["success"] else "intelligence_tool_failure"] += 1
+        if decision == "turn_completed" and event.get("pending_confirmation"):
+            counts["intelligence_pending_confirmation"] += 1
     for result in trace.retrievals:
         counts["retrievals"] += 1
         counts["retrieval_failures"] += int(not result["complete"])
@@ -159,6 +171,7 @@ def persist(db, trace, latency, retention_days):
         "has_rag": bool(trace.retrievals), "has_errors": bool(trace.errors),
         "stages": sorted(trace.stages, key=lambda stage: stage["offset_ms"]),
         "errors": trace.errors, "retrievals": trace.retrievals,
+        "intelligence": trace.intelligence,
         "context_tokens": trace.context_tokens, "context_supplied": trace.context_supplied,
         "answer_used_context": None, "provider_call_count": len(operations), "totals": dict(tally),
     })

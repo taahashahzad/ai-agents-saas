@@ -112,6 +112,32 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .composer textarea::placeholder { color: var(--muted); }
 .send { width: 38px; height: 38px; font-size: 24px; line-height: 1; }
+.voice-mic {
+  display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px;
+  border: 0; background: var(--soft); color: var(--text);
+}
+.voice-mic:hover:not(:disabled) { color: var(--focus); }
+.voice-composer, .voice-message { display: grid; gap: 6px; min-width: 0; }
+.voice-composer { padding: 8px; border: 1px solid var(--border); border-radius: 12px; }
+.voice-audio { display: block; width: min(100%, 280px); height: 36px; }
+.voice-caption, .voice-transcript { font-size: 12px; }
+.voice-caption { color: var(--muted); }
+.voice-transcript summary { cursor: pointer; }
+.voice-transcript p { margin: 4px 0 0; }
+.voice-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.voice-link {
+  justify-self: start; padding: 5px 6px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--focus); font-weight: 650; font-size: 12px;
+}
+.voice-link:hover:not(:disabled) { text-decoration: underline; }
+.voice-recording { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.voice-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.voice-spinner {
+  width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--focus);
+  border-radius: 50%; animation: voice-spin .8s linear infinite;
+}
+@keyframes voice-spin { to { transform: rotate(360deg); } }
+.recording-dot { width: 8px; height: 8px; border-radius: 50%; background: #e04b55; animation: pulse 1s infinite alternate; }
 .connecting { margin: auto; text-align: center; color: var(--muted); font-size: 13px; }
 .typing { display: inline-flex; align-items: center; gap: 5px; padding: 5px 1px; }
 .typing i, .stream-caret { width: 6px; height: 6px; border-radius: 50%; background: var(--secondary); animation: pulse 1s infinite alternate; }

@@ -4,10 +4,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import admin, agents, businesses, conversations, documents, health, invitations, knowledge, members, public_widget, rag, users, website_deployments
+from app.api.routes import admin, agents, businesses, conversations, documents, health, invitations, knowledge, members, public_widget, rag, users, website_deployments, whatsapp
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
-from app.core.limits import UploadSizeLimitMiddleware
+from app.core.limits import UploadSizeLimitMiddleware, VoiceUploadLimitMiddleware
 from app.services.observability.middleware import TelemetryMiddleware
 from app.services.observability.context import warm_context_tokenizer
 
@@ -42,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Added BEFORE CORS so CORS wraps it (413 responses still carry CORS headers).
     app.add_middleware(UploadSizeLimitMiddleware, max_bytes=settings.max_upload_bytes)
+    app.add_middleware(VoiceUploadLimitMiddleware, max_bytes=settings.voice_max_bytes, enabled=settings.voice_input_enabled)
     app.add_middleware(TelemetryMiddleware, settings=settings)
     app.add_middleware(
         CORSMiddleware,
@@ -67,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(conversations.router, prefix="/api/v1")
     app.include_router(website_deployments.router, prefix="/api/v1")
     app.include_router(public_widget.router, prefix="/api/v1")
+    app.include_router(whatsapp.router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
     return app
 

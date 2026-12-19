@@ -18,6 +18,7 @@ EXPIRING_COLLECTIONS = (
     "platform_rag_evaluations",
     "website_chat_sessions",
     "website_widget_rate_limits",
+    "website_voice_turns",
 )
 
 

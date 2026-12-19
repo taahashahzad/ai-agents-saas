@@ -93,6 +93,13 @@ or budget.
 
 ## Metrics and rates
 
+Agent decision metrics show classified and completed turns, grounded-answer
+fallbacks, preparation errors, and duplicate confirmation attempts. A turn
+completes when its reply is persisted. This metric does not measure business
+conversion. Request details show bounded routing and tool decisions and stage
+durations. These events contain intent labels and outcomes without customer
+text, transcripts, phone numbers, or tool arguments.
+
 Reports use inclusive UTC dates, with up to 90 dates per query. Inventory counts
 reflect current records. The created-business count and telemetry totals follow the
 selected window. Platform AI request counts cover an agent chat, widget chat turn, or
