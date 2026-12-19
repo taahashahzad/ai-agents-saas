@@ -276,6 +276,9 @@ export default function AgentConfigModal({ businessId, businessType, agent, onCl
             <Input id="agent-human-contact" label="Phone number for human assistance"
               type="tel" maxLength={30} value={values.intelligence.human_contact}
               onChange={(event) => setIntelligence('human_contact', event.target.value)} />
+            {toolsByBusiness[businessType] && <p className="text-xs text-slate-600">
+              Customers must confirm each submission. Configure availability, fulfillment and approvals in Business Operations.
+            </p>}
             {(toolsByBusiness[businessType] || []).map(([key, label]) => {
               const disabled = values.intelligence.disabled_tools;
               return <label key={key} className="flex items-center gap-2 text-sm">

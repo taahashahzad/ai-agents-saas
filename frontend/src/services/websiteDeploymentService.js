@@ -56,10 +56,16 @@ export async function listOperationsActions(businessId, category) {
   return data;
 }
 
-export async function confirmClinicRequest(businessId, actionId) {
-  await api.patch(ENDPOINTS.websiteOperations(businessId, 'clinic') + '/actions/' + encodeURIComponent(actionId) + '/confirm');
+export async function saveRequest(businessId, category, payload, id) {
+  const path = ENDPOINTS.websiteOperations(businessId, category) + '/actions';
+  if (id) await api.patch(path + '/' + encodeURIComponent(id), payload);
+  else await api.post(path, payload);
 }
 
-export async function deleteOperationsAction(businessId, category, actionId) {
-  await api.delete(ENDPOINTS.websiteOperations(businessId, category) + '/actions/' + encodeURIComponent(actionId));
+export async function confirmClinicRequest(businessId, actionId, revision) {
+  await api.patch(ENDPOINTS.websiteOperations(businessId, 'clinic') + '/actions/' + encodeURIComponent(actionId) + '/confirm', null, { params: { revision } });
+}
+
+export async function deleteOperationsAction(businessId, category, actionId, revision) {
+  await api.delete(ENDPOINTS.websiteOperations(businessId, category) + '/actions/' + encodeURIComponent(actionId), { params: { revision } });
 }

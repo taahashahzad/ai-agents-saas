@@ -195,7 +195,7 @@ def shortcut(question, agent, memory, *, has_draft, order=None):
         if not remembered:
             return None
         return Shortcut("I’ll remember that preference in this chat.", "custom", memory=remembered)
-    if has_draft and text in {"cancel", "cancel this", "cancel this request", "cancel my draft", "start over", "یہ درخواست منسوخ کریں"}:
+    if has_draft and text in {"cancel", "cancel this", "clear cart", "clear my cart", "cancel this request", "cancel my draft", "start over", "یہ درخواست منسوخ کریں"}:
         return Shortcut("میں نے نامکمل درخواست ختم کر دی ہے۔" if urdu else "I cleared the unfinished request.",
                         "cancellation", clear_draft=True)
     return None
@@ -242,7 +242,9 @@ def safe_text(text):
 
 
 def grounded_text(text, sources):
-    if not safe_text(text):
+    if not safe_text(text) or re.search(
+        r"(?i)\b(?:ignore (?:all |the )?(?:previous|prior|system) instructions|system prompt|api[_ -]?key\s*[:=]|bearer [\w.-]{16,})", text
+    ):
         return False
     amounts = {value.replace(",", "") for match in _AMOUNT.findall(text) for value in match if value}
     if not amounts:
@@ -274,4 +276,7 @@ def retrieval_question(question, history):
 
 
 def bounded_history(history):
-    return [{"role": row["role"], "content": row["content"][:1200]} for row in history[-15:]]
+    from app.services.workflow import budget
+    size = budget("HISTORY_CHARS", 1200, 100, 4000)
+    return [{"role": row["role"], "content": row["content"][:size]}
+            for row in history[-budget("HISTORY_MESSAGES", 15, 1, 50):]]

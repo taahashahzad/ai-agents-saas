@@ -1,5 +1,6 @@
 """Runs an authorized agent chat and persists successful turns."""
 from app.core.errors import ConflictError
+from app.core import transactions
 from app.schemas.agent import AgentOut, AgentStatus
 from app.schemas.conversation import AgentChatIn, AgentChatOut
 from app.services import agent_intelligence, agent_service, conversation_service, widget_tools
@@ -41,7 +42,7 @@ def chat_agent(
     memory = agent_intelligence.load_memory(agent, record)
     language = agent_intelligence.action_language(payload.message, record.get("reply_language"))
     direct = direct_turn(agent, payload.message, memory, previous, ctx.business.get("business_type"))
-    state = memory_update = None
+    candidate = state = memory_update = None
     sources = []
     if direct:
         answer, memory_update = direct.answer, direct.memory
@@ -52,7 +53,7 @@ def chat_agent(
         history = conversation_service.history_for(loaded[0]) if loaded else []
         settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business, agent=agent)
     if not direct and registry:
-        call = widget_tools.resolve_follow_up(settings, registry, previous, payload.message)
+        call = widget_tools.resolve_follow_up(settings, registry, previous, payload.message, candidate=record.get("preview_order_candidate"))
         answer, calls = "", [call] if call else []
         if call:
             telemetry.intelligence("intent", intents=[registry[call[0]].intent], strategy="follow_up")
@@ -60,6 +61,7 @@ def chat_agent(
             outcome = complete_turn(generate_turn(rag, ctx, agent, payload.message, history, registry, previous, memory,
                                                   catalog=widget_tools.planning_catalog(settings, registry)))
             answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
+            candidate = outcome.candidate
             memory_update = outcome.memory_update
             language = outcome.reply_language or language
             if outcome.status_kind:
@@ -73,12 +75,18 @@ def chat_agent(
         response, memory_update = run_agent(db, ctx, agent_id, payload.message, history, rag, agent=agent, memory=memory)
         answer, sources = response.answer, response.sources
     with telemetry.stage("conversation_persistence"):
-        result = conversation_service.persist_chat(
-            db, ctx, agent_id, payload.message, answer, sources, payload.conversation_id,
-            loaded_conversation=loaded, preview_state=state,
-            conversation_memory=memory_update,
-            reply_language=language,
-        )
+        def save_preview(transaction=None):
+            if transaction is not None:
+                current = loaded[0].get(transaction=transaction).to_dict() or {}
+                if current.get("status") != "active" or current.get("preview_tool_state") != previous:
+                    raise ConflictError("Another message updated this preview. Please try again.")
+            return conversation_service.persist_chat(
+                db, ctx, agent_id, payload.message, answer, sources, payload.conversation_id,
+                loaded_conversation=loaded, preview_state=state, transaction=transaction,
+                conversation_memory=memory_update, order_candidate=candidate,
+                reply_language=language, preview=True,
+            )
+        result = transactions.run_in_transaction(db, save_preview) if loaded and state is not None else save_preview()
     telemetry.bind(conversation_id=result.conversation_id)
     telemetry.intelligence("turn_completed", pending_confirmation=False)
     return result

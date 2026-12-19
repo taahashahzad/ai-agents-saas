@@ -47,6 +47,7 @@ class ToolResult:
     choice_line: int | None = None
     missing_fields: tuple[str, ...] = ()
     failed: bool = False
+    offered: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

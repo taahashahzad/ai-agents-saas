@@ -4,7 +4,7 @@ from datetime import date as CalendarDate, time as LocalTime
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import model_serializer, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from app.schemas.request_contact import RequestContact
 
@@ -41,15 +41,43 @@ class ClinicHours(BookingModel):
         return _minute(self.end) - _minute(self.start)
 
 
+class Service(BookingModel):
+    id: ResourceId
+    name: BookingName
+    description: str = Field(default="", max_length=400)
+    instructions: str = Field(default="", max_length=400)
+    providers: list[ResourceId] = Field(min_length=1, max_length=100)
+    duration_minutes: int = Field(ge=1, le=480)
+    buffer_minutes: int = Field(default=0, ge=0, le=120)
+    price_minor: int | None = Field(default=None, ge=0, le=100000000)
+    currency: str = Field(default="PKR", pattern="^[A-Z]{3}$")
+    available: bool = True
+    approval: bool = True
+
+
 class BookingResource(BookingModel):
+    location: str = Field(default="", max_length=100)
+    leave: list[CalendarDate] = Field(default_factory=list, max_length=366)
+    breaks: list[ClinicHours] = Field(default_factory=list, max_length=42)
+    buffer_minutes: int = Field(default=0, ge=0, le=120)
     id: ResourceId
     name: BookingName
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     duration_minutes: int | None = Field(default=None, strict=True, ge=1, le=480)
     weekly_hours: list[ClinicHours] = Field(default_factory=list, max_length=7)
 
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        for field in ("location", "leave", "breaks", "buffer_minutes"):
+            if not data.get(field):
+                data.pop(field, None)
+        return data
+
     @model_validator(mode="after")
     def hours_fit_duration(self):
+        if any(h.minutes <= 0 for h in self.breaks):
+            raise ValueError("Breaks must have a positive duration.")
         if len({hours.weekday for hours in self.weekly_hours}) != len(self.weekly_hours):
             raise ValueError("Set one availability range per day.")
         if self.weekly_hours and (
@@ -60,10 +88,12 @@ class BookingResource(BookingModel):
 
     @property
     def slot_length(self):
-        return self.duration_minutes or 1
+        return (self.duration_minutes or 1) + self.buffer_minutes
 
 
 class SlotFilter(BookingModel):
+    service: BookingName | None = None
+    earliest: bool = False
     resource: BookingName | None = None
     date: CalendarDate | None = None
     time: LocalTime | None = None
@@ -95,6 +125,8 @@ class BookingSlot(BookingModel):
 
 
 class BookingSettings(BookingModel):
+    services: list[Service] = Field(default_factory=list, max_length=60)
+    holidays: list[CalendarDate] = Field(default_factory=list, max_length=366)
     enabled: bool = False
     timezone: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] = "UTC"
     resources: list[BookingResource] = Field(default_factory=list)
@@ -112,6 +144,9 @@ class BookingSettings(BookingModel):
     @model_validator(mode="after")
     def valid_schedule(self):
         resources = {resource.id: resource for resource in self.resources}
+        if len({s.id for s in self.services}) != len(self.services) or any(
+                not set(s.providers) <= resources.keys() for s in self.services):
+            raise ValueError("Services need unique IDs and existing providers.")
         if len(resources) != len(self.resources):
             raise ValueError("Resource IDs must be unique.")
         if any(slot.resource_id not in resources for slot in self.slots):

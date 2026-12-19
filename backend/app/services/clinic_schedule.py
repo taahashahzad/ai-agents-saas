@@ -14,6 +14,22 @@ def week_dates(today):
 
 
 def slots_in_week(settings, resources, today, requested_date=None):
+    resources = {resource.id: resource for resource in resources}
+    for slot in _candidates(settings, resources.values(), today, requested_date):
+        provider = resources[slot.resource_id]
+        if slot.date in settings.holidays or slot.date in provider.leave:
+            continue
+        start = slot.start_minute
+        if start + provider.slot_length > 1440 or any(
+            period.weekday == slot.date.weekday() and start < period.end.hour * 60 + period.end.minute
+            and period.start.hour * 60 + period.start.minute < start + provider.slot_length
+            for period in provider.breaks
+        ):
+            continue
+        yield slot
+
+
+def _candidates(settings, resources, today, requested_date=None):
     days = week_dates(today)
     if requested_date is not None:
         days = (requested_date,) if requested_date in days else ()

@@ -14,11 +14,13 @@ from app.schemas.conversation import (
 )
 from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
 
+from app.services.workflow import budget
+
 BUSINESSES = "businesses"
 CONVERSATIONS = "conversations"
 MESSAGES = "messages"
 MAX_HISTORY_MESSAGES = 100
-RUNTIME_HISTORY_MESSAGES = 15
+RUNTIME_HISTORY_MESSAGES = budget("HISTORY_MESSAGES", 15, 1, 50)
 DELETE_BATCH_SIZE = 450
 
 
@@ -111,6 +113,8 @@ def persist_chat(
     loaded_conversation: tuple | None = None,
     transaction=None,
     preview_state: dict | None = None,
+    order_candidate: list | None = None,
+    preview: bool = False,
     conversation_memory: dict | None = None,
     reply_language: str | None = None,
 ) -> AgentChatOut:
@@ -145,6 +149,7 @@ def persist_chat(
             conversation["deployment_id"] = current["deployment_id"]
     else:
         conversation["channel"] = "dashboard"
+    conversation["preview_order_candidate" if preview else "order_candidate"] = order_candidate
     if preview_state is not None:
         conversation["preview_tool_state"] = preview_state
     if conversation_memory is not None:

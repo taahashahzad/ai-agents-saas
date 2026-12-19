@@ -29,6 +29,26 @@ def _order_matches(entries, text):
 
 def quote_order(settings: RestaurantSettings, draft: OrderDraft) -> tuple[dict, str]:
     delivery = draft.fulfillment == "delivery"
+    dine_in = draft.fulfillment == "dine_in"
+    if dine_in and not settings.dine_in_enabled:
+        raise ConflictError("Dine-in ordering is unavailable. Choose another fulfillment method.")
+    if (settings.delivery_enabled or settings.dine_in_enabled) and not draft.fulfillment:
+        raise ConflictError("Please select a fulfillment method.")
+    if delivery and settings.delivery_zones and not any(
+        re.search(r"(?<!\w)" + re.escape(zone) + r"(?!\w)", draft.address or "", re.I)
+        for zone in settings.delivery_zones
+    ):
+        raise ConflictError("Please include a supported delivery zone in the address: " + ", ".join(settings.delivery_zones))
+    now = _local_now(settings)
+    requested = now
+    if draft.requested_date or draft.requested_time:
+        if not settings.scheduling_enabled or not draft.requested_date or not draft.requested_time or draft.requested_time.tzinfo:
+            raise ConflictError("Scheduled orders require an enabled date and local time.")
+        requested = datetime.combine(draft.requested_date, draft.requested_time)
+        if not now + timedelta(minutes=settings.preparation_minutes) <= requested <= now + timedelta(days=settings.advance_days):
+            raise ConflictError("Please choose a later available order time within the booking window.")
+    if not operating(settings, requested, 0):
+        raise ConflictError("The restaurant is closed at that time. Please choose an open time.")
     if delivery and not settings.delivery_enabled:
         raise ConflictError("Delivery is unavailable. Only pickup orders can be submitted.")
     if delivery and (not draft.name or not draft.address):
@@ -38,33 +58,59 @@ def quote_order(settings: RestaurantSettings, draft: OrderDraft) -> tuple[dict, 
     entries = entries_for(settings)
     catalog = {item.key: item for item in entries}
     quantities = {}
+    menu = {item.id: item for item in settings.menu}
     for line in draft.items or []:
         found = _order_matches(entries, line.item)
         if len(found) != 1 or not found[0].available or line.quantity is None:
             raise ConflictError("The menu or deal changed. Ask for an updated order before confirming.")
         item = found[0]
-        quantities[item.key] = quantities.get(item.key, 0) + line.quantity
-        if quantities[item.key] > 99:
+        if line.addons and (item.kind != "menu" or not set(line.addons) <= set(menu[item.id].addons)
+                            or len(line.addons) != len(set(line.addons)) or any(not menu[k].available for k in line.addons)):
+            raise ConflictError(f"Please select available add-ons for {item.label}.")
+        key = (item.key, tuple(sorted(line.addons)))
+        quantities[key] = quantities.get(key, 0) + line.quantity
+        if quantities[key] > 99:
             raise ConflictError(f"Please choose 99 or fewer of {item.label}.")
     items = []
-    for key, quantity in quantities.items():
+    for (key, extras), quantity in quantities.items():
         item = catalog[key]
         line = {"id": item.id, "name": item.label, "quantity": quantity, "unit_price_minor": item.price_minor}
+        if extras:
+            line["addons"] = [{"id": k, "name": menu[k].name, "price_minor": menu[k].price_minor} for k in extras]
+            line["name"] += " + " + ", ".join(menu[k].name for k in extras)
+            line["unit_price_minor"] += sum(menu[k].price_minor for k in extras)
         if item.kind == "deal":
             line.update(kind="deal", included_items=item.items)
         items.append(line)
     if not items:
         raise ConflictError("What items and quantities would you like to order?")
     total = sum(item["unit_price_minor"] * item["quantity"] for item in items)
-    if delivery:
-        total += settings.delivery_fee_minor
+    subtotal = total
+    if subtotal < settings.minimum_minor:
+        raise ConflictError(f"The minimum order is {amount(settings.minimum_minor, settings)}. What would you like to add?")
+    discount = (subtotal * settings.discount_bps + 5000) // 10000
+    tax = ((subtotal - discount) * settings.tax_bps + 5000) // 10000
+    total = subtotal - discount + tax + (settings.delivery_fee_minor if delivery else 0)
     quote = {"items": items, "total_minor": total, "currency": settings.currency,
              "currency_decimals": settings.currency_decimals}
-    lines = [f"- {item['quantity']} × {item['name']}" for item in items]
+    quote.update(subtotal_minor=subtotal, discount_minor=discount, tax_minor=tax, fulfillment=draft.fulfillment or "pickup")
+    lines = [f"- {item['quantity']} × {item['name']} · {amount(item['unit_price_minor'], settings)} each" for item in items]
+    lines.append(f"Subtotal · {amount(subtotal, settings)}")
+    if discount:
+        lines.append(f"Discount · −{amount(discount, settings)}")
+    if tax:
+        lines.append(f"Tax · {amount(tax, settings)}")
+    if draft.requested_date:
+        quote.update(requested_date=str(requested.date()), requested_time=str(requested.time()), timezone=settings.timezone)
+        lines.append(f"Requested for {requested:%Y-%m-%d %H:%M} ({settings.timezone})")
+    if settings.preparation_minutes:
+        lines.append(f"Estimated preparation · {settings.preparation_minutes} min")
     if delivery:
         quote.update(fulfillment="delivery", name=draft.name, address=draft.address,
                      delivery_fee_minor=settings.delivery_fee_minor)
         lines.extend([f"Delivery fee · {amount(settings.delivery_fee_minor, settings)}", f"Delivery for {draft.name} · {draft.address}"])
+    elif dine_in:
+        lines.append("Dine-in order")
     elif draft.name:
         quote["name"] = draft.name
         lines.append(f"Pickup for {draft.name}")
@@ -81,23 +127,88 @@ def _local_now(settings):
     return datetime.now(ZoneInfo(settings.timezone)).replace(tzinfo=None)
 
 
+def operating(settings, moment, minutes):
+    if moment.date() in settings.blocked_dates:
+        return False
+    start = moment.hour * 60 + moment.minute
+    end = start + max(minutes, 1)
+    def bounds(hours):
+        first = hours.start.hour * 60 + hours.start.minute
+        return first, first + hours.minutes
+    if settings.weekly_hours and not any(
+        h.weekday == moment.weekday() and bounds(h)[0] <= start and end <= bounds(h)[1]
+        for h in settings.weekly_hours
+    ):
+        return False
+    return end <= 1440 and not any(h.weekday == moment.weekday() and start < bounds(h)[1] and bounds(h)[0] < end
+                                   for h in settings.closures)
+
+
+def day_ref(db, business_id, day):
+    return settings_ref(db, business_id).parent.document(f"tables-{day}")
+
+
+def times(settings, day):
+    if settings.slots:
+        return {slot.time: slot.seats for slot in settings.slots if slot.date == day}
+    hours = next((h for h in settings.weekly_hours if h.weekday == day.weekday()), None)
+    if not hours:
+        return {}
+    capacity = sum(t.seats for t in settings.tables)
+    first = datetime.combine(day, hours.start)
+    return {(first + timedelta(minutes=i)).time(): capacity for i in range(0, hours.minutes, settings.interval_minutes)}
+
+
+def allocate(settings, args, moment, capacity, ledger, used, now):
+    guests = args.guests or 1
+    duration = settings.duration_minutes + settings.buffer_minutes
+    if guests > settings.max_party:
+        raise ConflictError(f"Please choose a party of up to {settings.max_party}.")
+    if (moment <= now or moment < now + timedelta(minutes=settings.advance_minutes)
+            or (moment.date() - now.date()).days > settings.advance_days or not capacity
+            or not operating(settings, moment, duration)):
+        raise ConflictError("That time is unavailable. What other date and time work for you?")
+    start = moment.hour * 60 + moment.minute
+    occupied = [row for row in ledger.values() if row["start"] < start + duration and start < row["end"]]
+    # Legacy exact-slot counters include modern bookings. Count that subset only once.
+    legacy = max(0, used - sum(row["guests"] for row in occupied if row["start"] == start))
+    free = capacity - legacy - sum(row["guests"] for row in occupied)
+    if free < guests:
+        raise ConflictError("There aren't enough seats at that time. What other time works for you?")
+    tables = {t.id: t for t in settings.tables if (not args.area or args.area == t.area)
+              and (not args.location or args.location.casefold() == t.location.casefold())}
+    busy = {key for row in occupied for key in row["tables"]}
+    groups = [[key] for key in tables] + settings.combinations
+    candidates = [(sum(tables[k].seats for k in group), group) for group in groups
+                  if all(k in tables and k not in busy for k in group)]
+    choices = [(size, group) for size, group in candidates if size >= guests]
+    if (settings.tables or args.location or args.area) and (not choices or legacy or any(not r["tables"] for r in occupied)):
+        raise ConflictError("No matching table is free. Try another time or seating area.")
+    selected = min(choices)[1] if choices else []
+    return {"start": start, "end": start + duration, "guests": guests, "tables": selected}, free
+
+
 def _open_slots(db, business_id, settings, args):
     now = _local_now(settings)
-    guests = args.guests or 1
-    slots = sorted(
-        (slot for slot in settings.slots if (args.date is None or slot.date == args.date)
-         and (args.time is None or slot.time == args.time)
-         and datetime.combine(slot.date, slot.time) > now and slot.seats >= guests),
-        key=lambda slot: slot.key,
-    )
-    for start in range(0, len(slots), 20):
-        batch = slots[start:start + 20]
-        refs = [slot_usage_ref(db, business_id, slot.key) for slot in batch]
-        counts = {snap.reference.path: (snap.to_dict() or {}).get("guests", 0) for snap in db.get_all(refs)}
-        for slot, ref in zip(batch, refs):
-            remaining = slot.seats - counts.get(ref.path, 0)
-            if remaining >= guests:
-                yield f"- {slot.date:%Y-%m-%d} at {slot.time:%H:%M} · {remaining} seats left"
+    days = ([args.date] if args.date else sorted({slot.date for slot in settings.slots if slot.date >= now.date()})
+            if settings.slots else [now.date() + timedelta(days=i) for i in range(min(settings.advance_days + 1, 14))])
+    for day in days:
+        candidates = times(settings, day)
+        if args.time is not None:
+            candidates = {args.time: candidates.get(args.time, 0)}
+        if not candidates:
+            continue
+        ledger = day_ref(db, business_id, day).get().to_dict() or {}
+        refs = {t: slot_usage_ref(db, business_id, f"{day}T{t:%H:%M}") for t in candidates} if settings.slots else {}
+        counts = {snap.reference.path: (snap.to_dict() or {}).get("guests", 0)
+                  for snap in db.get_all(list(refs.values()))} if refs else {}
+        for t, seats in sorted(candidates.items()):
+            try:
+                _, free = allocate(settings, args, datetime.combine(day, t), seats, ledger,
+                                   counts.get(refs[t].path, 0) if refs else 0, now)
+            except ConflictError:
+                continue
+            yield f"- {day} at {t:%H:%M} · {free} seats left"
 
 
 def _slots(db, business_id, settings, args):
@@ -116,34 +227,48 @@ def check_reservation(db, business_id, settings, draft: ReservationDraft, transa
     if not settings.reservations_enabled:
         raise ConflictError("Online reservations are currently unavailable.")
     key = f"{draft.date.isoformat()}T{draft.time:%H:%M}"
-    slot = next((slot for slot in settings.slots if slot.key == key), None)
-    local_now = _local_now(settings)
-    if slot is None or datetime.combine(draft.date, draft.time) <= local_now:
-        raise ConflictError("That time is unavailable. What other date and time work for you?")
     usage_ref = slot_usage_ref(db, business_id, key)
     usage = (usage_ref.get(transaction=transaction).to_dict() or {}).get("guests", 0)
-    if usage + draft.guests > slot.seats:
-        raise ConflictError("There aren't enough seats at that time. What other time works for you?")
-    return usage_ref, usage
+    ref = day_ref(db, business_id, draft.date)
+    ledger = ref.get(transaction=transaction).to_dict() or {}
+    row, _ = allocate(settings, draft, datetime.combine(draft.date, draft.time),
+                      times(settings, draft.date).get(draft.time), ledger, usage, _local_now(settings))
+    return usage_ref, usage, ref, ledger, row
+
+
+def reservation_details(settings, draft, row):
+    return {**draft.model_dump(mode="json", exclude={"contact_number", "notes"}), "timezone": settings.timezone,
+            "tables": row["tables"], "duration_minutes": settings.duration_minutes,
+            "buffer_minutes": settings.buffer_minutes, "manual_approval": settings.manual_approval,
+            "cancellation_hours": settings.cancellation_hours}
 
 
 def describe_reservation(settings: RestaurantSettings, draft: ReservationDraft) -> str:
-    return f"{draft.name} · {draft.guests} guests · {draft.date:%Y-%m-%d} at {draft.time:%H:%M} ({settings.timezone})"
+    return f"{draft.name} · {draft.guests} guests · {draft.date:%Y-%m-%d} at {draft.time:%H:%M} ({settings.timezone}) · {settings.duration_minutes} minutes" + (
+        f" · {draft.area or ''} {draft.location or ''}" if draft.area or draft.location else ""
+    ) + (" · Requires staff approval" if settings.manual_approval else "") + (
+        f" · Changes close {settings.cancellation_hours} hours before arrival" if settings.cancellation_hours else ""
+    )
 
 
 def confirm_order(db, business_id, settings, draft, proposal, transaction):
     quote, summary = quote_order(settings, draft)
     if quote != proposal["details"]:
-        raise ConflictError("The menu or price changed. Ask me for an updated order before confirming.")
+        raise ConflictError("The menu or price changed. Review the new quote below and reply 'review cart' for a new confirmation.\n\n" + summary)
     return quote, summary
 
 
 def confirm_reservation(db, business_id, settings, draft, proposal, transaction):
     if settings.timezone != proposal["details"]["timezone"]:
         raise ConflictError("The business timezone changed. Please request a new reservation.")
-    usage_ref, usage = check_reservation(db, business_id, settings, draft, transaction)
+    usage_ref, usage, ref, ledger, row = check_reservation(db, business_id, settings, draft, transaction)
+    details = reservation_details(settings, draft, row)
+    if details != proposal["details"]:
+        raise ConflictError("Reservation details changed. Please review a new proposal.")
+    ledger[proposal["id"]] = row
+    transaction.set(ref, ledger)
     transaction.set(usage_ref, {"guests": usage + draft.guests})
-    return proposal["details"], describe_reservation(settings, draft)
+    return details, describe_reservation(settings, draft)
 
 
 _CHEAPEST_MENU = re.compile(
@@ -218,7 +343,7 @@ def _catalog_options(settings, args, kind):
     heading = "Here are the available deals." if kind == "deal" else "Here are the matching menu items."
     if len(found) > len(shown):
         lines.append("Tell me what kind of item you’re looking for and I’ll narrow it down.")
-    return ToolResult("\n".join([heading, *lines]))
+    return ToolResult("\n".join([heading, *lines]), offered=[{"key": item.key, "label": item.label} for item in shown])
 
 
 def _menu(db, business_id, settings, args):
@@ -263,6 +388,9 @@ def _order(db, business_id, settings, draft):
             pending.append(f"{item.label} ({amount(item.price_minor, settings)} each)")
     if pending:
         return ToolResult(f"How many of each would you like? {', '.join(pending)}.", missing_fields=("quantities",))
+    if settings.dine_in_enabled and draft.fulfillment is None:
+        methods = "pickup, delivery or dine-in" if settings.delivery_enabled else "pickup or dine-in"
+        return ToolResult(f"Would you like {methods}?", missing_fields=("fulfillment",))
     if settings.delivery_enabled and draft.fulfillment is None:
         return ToolResult("Would you like pickup or delivery?", missing_fields=("fulfillment",))
     if draft.fulfillment == "delivery":
@@ -295,11 +423,13 @@ def _update_order(settings, saved, data):
     lines = OrderDraft.model_validate(saved).items.copy()
     for edit in edits:
         if edit.operation == "add":
-            lines.append(OrderLine(item=edit.item, quantity=edit.quantity))
+            lines.append(OrderLine(item=edit.item, quantity=edit.quantity, addons=edit.addons or []))
             continue
         keys = {entry.key for entry in _order_matches(entries, edit.item)}
         positions = [index for index, line in enumerate(lines) if line.item in keys or line.item.casefold() == edit.item.casefold()]
         targets = {lines[index].item for index in positions}
+        if len({tuple(sorted(lines[i].addons)) for i in positions}) > 1:
+            raise ConflictError("These items have different add-ons. Please specify the full updated cart.")
         if len(targets) != 1:
             raise ConflictError(f"Which item in your order should I change? I couldn't identify a single match for {edit.item}.")
         first = positions[0]
@@ -320,9 +450,10 @@ def _update_order(settings, saved, data):
         for index in reversed(positions):
             del lines[index]
         if edit.operation != "remove":
-            lines.insert(first, OrderLine(item=edit.replacement or original.item, quantity=quantity))
+            lines.insert(first, OrderLine(item=edit.replacement or original.item, quantity=quantity,
+                                         addons=edit.addons if edit.addons is not None else original.addons))
         if remaining:
-            lines.insert(first, OrderLine(item=original.item, quantity=remaining))
+            lines.insert(first, OrderLine(item=original.item, quantity=remaining, addons=original.addons))
     if len(lines) > 20:
         raise ConflictError("Please keep this order to 20 item lines.")
     fields["items"] = lines or None
@@ -335,13 +466,13 @@ def _explicit_order_edit(text):
     change = re.fullmatch(r"(?:replace|swap) (.{1,100}?) (?:with|for) (.{1,100})", text)
     if change:
         return {"edits": [{"operation": "replace", "item": change[1], "replacement": change[2]}]}
-    change = re.fullmatch(rf"(?:change|set|make) (.{1,100}?) (?:quantity |qty )?to ({_QUANTITY})", text)
+    change = re.fullmatch(rf"(?:change|set|make) (.{{1,100}}?) (?:quantity |qty )?to ({_QUANTITY})", text)
     if change:
         return {"edits": [{"operation": "set_quantity", "item": change[1], "quantity": _count(change[2])}]}
     change = re.fullmatch(r"(?:remove|drop) (.{1,100}) from (?:my |the )?order", text)
     if change:
         return {"edits": [{"operation": "remove", "item": change[1]}]}
-    change = re.fullmatch(rf"add ({_QUANTITY}) (.{1,100}) to (?:my |the )?order", text)
+    change = re.fullmatch(rf"add ({_QUANTITY}) (.{{1,100}}) to (?:my |the )?order", text)
     if change:
         return {"edits": [{"operation": "add", "item": change[2], "quantity": _count(change[1])}]}
     return None
@@ -354,18 +485,49 @@ def order_follow_up(settings, state, text, selected_key=None):
     text = text.casefold().strip().rstrip(".!")
     text = re.sub(r"^(?:i(?:'d| would) like|i'll take|i want|give me|can i (?:get|have))\s+(?:the\s+)?", "", text)
     text = re.sub(r",?\s+please$", "", text)
+    text = re.sub(r"^(?:actually,? |to order |order )", "", text)
+    if not selected_key and lines and text in {"order", "proceed", "review cart", "show my cart", "checkout"}:
+        return {}
+    if not selected_key and lines:
+        remove = re.fullmatch(r"remove (?:the )?(first|second|third|fourth|fifth) (?:item|one)", text)
+        if remove:
+            from app.services.workflow import ordinal
+            key = ordinal(remove[1], [{"key": line.item} for line in lines])
+            if key:
+                return {"edits": [{"operation": "remove", "item": key}]}
+        size = re.fullmatch(r"make (it|both|all) (small|medium|large)", text)
+        if size and (len(lines) == 1 or size[1] != "it"):
+            edits = []
+            for key in dict.fromkeys(line.item for line in lines):
+                original = next((item for item in settings.menu if "menu:" + item.id == key), None)
+                variants = [item for item in settings.menu if original and item.name == original.name
+                            and item.size.casefold() == size[2] and item.available]
+                if len(variants) != 1:
+                    return None
+                edits.append({"operation": "replace", "item": key, "replacement": "menu:" + variants[0].id})
+            return {"edits": edits}
     if not selected_key and len(lines) == 1:
+        if text in {"add one more", "one more", "aik aur", "ایک اور"} and lines[0].quantity:
+            return {"edits": [{"operation": "set_quantity", "item": lines[0].item, "quantity": lines[0].quantity + 1}]}
         english = re.fullmatch(rf"make it ({_QUANTITY})", text)
         urdu = re.fullmatch(r"(\w+) (?:kar (?:do|dein)|کر (?:دو|دیں))", text)
         quantity = _count(english[1]) if english else _URDU_COUNTS.get(urdu[1]) if urdu else None
         if quantity:
             return {"edits": [{"operation": "set_quantity", "item": lines[0].item, "quantity": quantity}]}
+    if not selected_key and lines and text in {"dine in", "dine-in"}:
+        return {"fulfillment": "dine_in"}
     if not selected_key and lines and text in {"delivery", "deliver", "ڈیلیوری"}:
         return {"fulfillment": "delivery"}
     if not selected_key and lines and text in {"pickup", "pick up", "پک اپ"}:
         return {"fulfillment": "pickup"}
     if not selected_key and lines and (edit := _explicit_order_edit(text)):
         return edit
+    if not selected_key and lines:
+        addition = re.fullmatch(rf"add ({_QUANTITY}) (.+)", text)
+        if addition:
+            found = _order_matches(entries_for(settings), addition[2])
+            if len(found) == 1:
+                return {"edits": [{"operation": "add", "item": found[0].key, "quantity": _count(addition[1])}]}
     if draft.fulfillment == "delivery" and not settings.delivery_enabled and text in {"yes", "yes, pickup"}:
         draft.fulfillment = "pickup"
         return draft.model_dump()
@@ -384,6 +546,10 @@ def order_follow_up(settings, state, text, selected_key=None):
                 if len(found) > 1:
                     candidates, index = found, position
                     break
+        if len(candidates) == 1:
+            reference = re.fullmatch(rf"({_QUANTITY}) (?:of those|of these|of them)", text)
+            if reference:
+                return {"items": [*(state["draft"].get("items") or []), {"item": candidates[0].key, "quantity": _count(reference[1])}]}
         found = matches(candidates, text)
         if not found and candidates:
             phrasing = re.sub(r"\s+(?:wala|wali|walay)(?: de dein)?$", "", text)
@@ -416,7 +582,7 @@ def order_follow_up(settings, state, text, selected_key=None):
         lines.append(OrderLine(item=item, quantity=quantity))
     else:
         line = lines[index]
-        lines[index] = OrderLine(item=item, quantity=quantity or line.quantity)
+        lines[index] = OrderLine(item=item, quantity=quantity or line.quantity, addons=line.addons)
     draft.items = lines
     return draft.model_dump()
 
@@ -431,22 +597,40 @@ def _reservation(db, business_id, settings, draft):
         "guests": "How many guests will be joining?",
     }
     missing = tuple(field for field in questions if getattr(draft, field) is None)
-    if missing:
+    if not (draft.guests and draft.date and draft.time):
         return ToolResult(questions[missing[0]], missing_fields=missing)
     try:
-        check_reservation(db, business_id, settings, draft)
+        *_, row = check_reservation(db, business_id, settings, draft)
     except ConflictError as exc:
-        alternatives = _slots(db, business_id, settings, SlotSearch(date=draft.date, guests=draft.guests))
+        filters = SlotSearch(date=draft.date, guests=draft.guests, area=draft.area, location=draft.location)
+        alternatives = _slots(db, business_id, settings, filters)
+        if "no matching" in alternatives.answer:
+            alternatives = _slots(db, business_id, settings, filters.model_copy(update={"date": None}))
         return ToolResult(f"{exc.message}\n\n{alternatives.answer}")
-    return ToolResult(describe_reservation(settings, draft),
-                      details={**draft.model_dump(mode="json"), "timezone": settings.timezone})
+    if missing:
+        return ToolResult(questions[missing[0]], missing_fields=missing)
+    return ToolResult(describe_reservation(settings, draft), details=reservation_details(settings, draft, row))
 
 
 def _reservation_follow_up(settings, state, text, selected_key=None):
     text = text.strip().casefold().rstrip(".!?؟۔")
-    if text in {"today", "aaj", "آج", "tomorrow", "kal", "کل"}:
-        offset = int(text in {"tomorrow", "kal", "کل"})
-        return {"date": (_local_now(settings).date() + timedelta(days=offset)).isoformat()}
+    party = re.fullmatch(rf"(?:for )?({_QUANTITY})(?: people| guests)?", text)
+    if party:
+        return {"guests": _count(party[1])}
+    from app.services.booking_changes import target_day, target_time
+    when = re.fullmatch(r"(?:change it to )?(tomorrow|today|tonight|kal|کل|(?:next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: at (.+))?", text)
+    try:
+        if when:
+            result = {"date": target_day(when[1], _local_now(settings).date()).isoformat()}
+            if when[2]:
+                result["time"] = target_time(when[2]).isoformat()
+            return result
+        if re.fullmatch(r"(?:kal raat|کل رات) (?:[1-9]|1[0-2]) (?:bajay|baje|بجے)", text):
+            return {"date": (_local_now(settings).date() + timedelta(days=1)).isoformat(),
+                    "time": f"{int(text.split()[2]) % 12 + 12}:00"}
+        return {"time": target_time(text).isoformat()}
+    except ValueError:
+        pass
     return None
 
 
@@ -470,22 +654,25 @@ def build_registry(db, business_id, transaction=None):
             intent="price_inquiry", parallel_safe=True,
         ))
         tools.append(WidgetTool(
-            "prepare_order", "Collect items and quantities, check availability and quote a pickup order. "
+            "prepare_order", "Collect items and quantities, check availability and quote a draft order. "
             "Use only when the visitor clearly wants to place or continue an order. Include order_creation or order_edit in route_conversation. "
             "Use the matching catalog key when the item and variant are clear. Use the visitor’s item wording if they only give a category or ambiguous name. "
             "The server asks the visitor to reply in chat if the item or size is unclear. Preserve earlier items and quantities. "
-            "Use null for a missing quantity. To revise an active order, send edits only: add, remove, replace, or set_quantity. "
+            "Use only configured add-on IDs without the menu prefix, one per unit. Use null for a missing quantity. To revise an active order, send edits only: add, remove, replace, or set_quantity. "
             "Use the saved item name or key as the edit target. Only send items for a new order or an explicit full restart. "
             "If changing one unit from a multi-unit item, use operation replace with split_quantity and preserve the remaining units. "
-            "Set fulfillment when the visitor mentions delivery or pickup. "
+            "Set fulfillment when the visitor mentions delivery, dine-in or pickup. "
+            "If the customer asks to review the cart, send an empty update. "
             "Collect the delivery name and address only when supplied by the visitor. "
+            f"Today is {_local_now(settings).date()} in {settings.timezone}. Dine-in enabled: {settings.dine_in_enabled}. "
+            f"Scheduled orders enabled: {settings.scheduling_enabled}. Use requested_date and requested_time. "
             f"Delivery is {'enabled' if settings.delivery_enabled else 'unavailable'} for this restaurant.",
             OrderInput, _order, confirm_order if settings.orders_enabled else None,
             "Pickup order placed", "received",
             follow_up=order_follow_up,
             intent="order_creation", update_draft=_update_order, text_choices=True,
         ))
-    if settings.slots:
+    if settings.slots or settings.weekly_hours and settings.tables:
         today = _local_now(settings).date()
         tools.append(WidgetTool(
             "check_reservation_slots", "Check upcoming reservation times and current seat counts. Use for availability "
@@ -499,7 +686,8 @@ def build_registry(db, business_id, transaction=None):
             f"and timezone is {settings.timezone}. Only send fields supplied by the visitor, including "
             "any requested changes. Never books a reservation.",
             ReservationDraft, _reservation, confirm_reservation if settings.reservations_enabled else None,
-            "Reservation confirmed",
+            "Reservation request sent" if settings.manual_approval else "Reservation confirmed",
+            receipt_status="pending" if settings.manual_approval else "confirmed",
             intent="reservation", follow_up=_reservation_follow_up,
         ))
     return settings, {tool.name: tool for tool in tools}

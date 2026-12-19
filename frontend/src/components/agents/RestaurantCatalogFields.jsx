@@ -28,7 +28,7 @@ function CatalogFields({ row, prefix, nameLabel, onEdit, currency, decimals, aut
   );
 }
 
-export function MenuFields({ item, onEdit, currency, decimals, autoFocus }) {
+export function MenuFields({ item, menu, onEdit, currency, decimals, autoFocus }) {
   const prefix = 'menu-item';
   const attributes = item.attributes || [];
   function editAttribute(position, key, value) {
@@ -40,6 +40,16 @@ export function MenuFields({ item, onEdit, currency, decimals, autoFocus }) {
     <details className="rounded-lg border border-slate-200" onInvalid={(event) => { event.currentTarget.open = true; }}>
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-700">Optional details</summary>
       <div className="space-y-3 border-t border-slate-200 p-4">
+        <fieldset className="space-y-1 text-sm">
+          <legend>Optional add-ons charged per unit</legend>
+          {menu.filter(v => v.id !== item.id).map(v =>
+            <Toggle key={v.id} checked={item.addons?.includes(v.id) || false} onChange={enabled =>
+              onEdit('addons', enabled ? [...(item.addons || []), v.id] : item.addons.filter(id => id !== v.id))}>
+              {v.name} {v.size}
+            </Toggle>)}
+        </fieldset>
+        <Input id="menu-aliases" label="Aliases (comma separated)" defaultValue={(item.aliases || []).join(', ')}
+          onChange={e => onEdit('aliases', e.target.value.split(',').map(v => v.trim()).filter(Boolean))} />
         <Textarea id={prefix + '-description'} label="Description" value={item.description ?? ''}
           maxLength={250} rows={2} onChange={(event) => onEdit('description', event.target.value)} />
         <div className="grid gap-3 sm:grid-cols-2">

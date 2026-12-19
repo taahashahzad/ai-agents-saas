@@ -50,7 +50,7 @@ def entries_for(settings):
         description = " · ".join(filter(None, [item.category, item.description, *fields]))
         menu[item.id] = CatalogEntry(
             id=item.id, label=label, price_minor=item.price_minor, available=item.available,
-            description=description, search_fields=" ".join([item.category, item.size, *fields]),
+            description=description, search_fields=" ".join([item.category, item.size, *item.aliases, *fields]),
         )
     deals = []
     for deal in settings.deals:
@@ -70,6 +70,8 @@ def matches(entries, text, *, browse=False):
     by_key = [item for item in entries if item.key == query]
     if by_key:
         return by_key
+    if query.startswith(("deal:", "menu:")):
+        return []
     id_display = re.search(r"\(([a-z0-9][a-z0-9_-]{0,39})\)\s*[.!]?$", query)
     item_id = id_display[1] if id_display else query
     by_id = [item for item in entries if item.id == item_id]

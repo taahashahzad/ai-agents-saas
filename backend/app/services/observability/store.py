@@ -86,7 +86,12 @@ def _trace_counts(trace, latency):
         if decision == "intent":
             for intent in event["intents"]:
                 counts["intent_" + intent] += 1
+        if decision == "workflow_transition":
+            counts["workflow_" + event["phase"]] += 1
+            if event.get("repeated"):
+                counts["workflow_repeated_question"] += 1
         if decision == "tool_prepared":
+            _duration(counts, "tool_ms", event.get("duration_ms", 0))
             counts["intelligence_tool_success" if event["success"] else "intelligence_tool_failure"] += 1
         if decision == "turn_completed" and event.get("pending_confirmation"):
             counts["intelligence_pending_confirmation"] += 1

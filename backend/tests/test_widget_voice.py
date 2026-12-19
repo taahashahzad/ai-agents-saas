@@ -105,6 +105,24 @@ def test_voice_shares_text_history_and_retries_once(voice_client, make_business,
     assert "website_voice_turns" in EXPIRING_COLLECTIONS
 
 
+def test_spoken_yes_requires_button(voice_client, make_business, fake_db):
+    from tests.test_widget_stream import complete_contact
+    client, provider = voice_client
+    business = make_business()
+    rag, deployment, _ = setup(client, business)
+    session = enable_voice(client, business, deployment)
+    settings_for(client, business, orders_enabled=True, menu=[{"id": "tea", "name": "Tea", "price_minor": 200}])
+    rag.choose("prepare_order", items=[{"item": "tea", "quantity": 1}])
+    proposal = complete_contact(client, session, stream(client, session, "Order one tea")[-1])
+    provider.text = "yes"
+    voice_id = uuid4().hex
+    assert upload(client, session, wav_audio(), voice_id).status_code == 200
+    result = stream(client, session, "yes", voice_message_id=voice_id)[-1]
+    assert result["confirmation"]["id"] == proposal["id"]
+    assert not any("/website_actions/" in path for path in fake_db.docs)
+    assert "Pickup order placed" in stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["answer"]
+
+
 def test_voice_validation_and_rate_limits(voice_client, make_business):
     client, provider = voice_client
     _, deployment, disabled = setup(client, make_business())

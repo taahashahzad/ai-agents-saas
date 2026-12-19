@@ -34,6 +34,6 @@ export default function RestaurantCatalog({ settings, section, ...dialogProps })
     })}
     renderFields={(entry, onEdit) => isDeal
       ? <DealFields deal={entry} menu={menu} onEdit={onEdit} currency={currency} decimals={decimals} autoFocus={dialogProps.canManage} />
-      : <MenuFields item={entry} onEdit={onEdit} currency={currency} decimals={decimals} autoFocus={dialogProps.canManage} />}
+      : <MenuFields menu={menu} item={entry} onEdit={onEdit} currency={currency} decimals={decimals} autoFocus={dialogProps.canManage} />}
   />;
 }

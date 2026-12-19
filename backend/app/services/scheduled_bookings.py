@@ -64,8 +64,27 @@ def _records(db, refs):
     return {snap.reference.path: snap.to_dict() or {} for snap in db.get_all(list(unique_refs.values()))}
 
 
-def _matching_resources(settings, query):
+def service_for(settings, query):
     if not query:
+        return None
+    matches = [s for s in settings.services if s.available and query.casefold() in (s.id, s.name.casefold())]
+    return matches[0] if len(matches) == 1 else None
+
+
+def providers(settings, filters):
+    service = service_for(settings, filters.service)
+    resources = _matching_resources(settings, filters.resource)
+    if not settings.services and not filters.service:
+        return resources
+    if not service:
+        return []
+    return [r.model_copy(update={"duration_minutes": service.duration_minutes,
+                                 "buffer_minutes": service.buffer_minutes + r.buffer_minutes})
+            for r in resources if r.id in service.providers]
+
+
+def _matching_resources(settings, query):
+    if not query or query.casefold() in {"any", "any available", "any doctor"}:
         return settings.resources
     query = query.casefold()
     exact = [resource for resource in settings.resources if resource.id == query or resource.name.casefold() == query]
@@ -77,18 +96,21 @@ def _matching_resources(settings, query):
 
 def _directory(settings, query, category):
     resources = _matching_resources(settings, query)
-    if not resources:
+    catalog = [f"- {s.name} · {s.duration_minutes} min · {s.description}" +
+               (f" · {s.currency} {s.price_minor / 100:.2f}" if s.price_minor is not None else "")
+               for s in settings.services if s.available and (not query or query.casefold() in s.name.casefold())]
+    if not resources and not catalog:
         return ToolResult(f"I couldn't find a matching {category.resource_label}.")
-    return ToolResult("\n".join(
+    return ToolResult("\n".join(catalog + [
         f"- {resource.name}" + (f" · {resource.description}" if resource.description else "")
         for resource in resources
-    ))
+    ]), offered=[{"key": r.id, "label": r.name} for r in resources[:20]])
 
 
 def _available_slots(db, business_id, settings, filters, category):
     if not settings.enabled:
         return
-    resources = {resource.id: resource for resource in _matching_resources(settings, filters.resource)}
+    resources = {resource.id: resource for resource in providers(settings, filters)}
     now = _local_now(settings)
     candidates = sorted(
         (slot for slot in slots_in_week(settings, resources.values(), now.date(), filters.date)
@@ -113,10 +135,17 @@ def _available_slots(db, business_id, settings, filters, category):
 def _offer_slots(db, business_id, settings, filters, category, *, alternative=False):
     if not settings.enabled:
         return ToolResult(f"Online {category.label} booking is turned off.")
+    if settings.services and not service_for(settings, filters.service):
+        names = [s.name for s in settings.services if s.available]
+        return ToolResult("Which service would you like? " + ", ".join(names) if names else "No services are available.",
+                          missing_fields=("service",))
     slots = list(islice(_available_slots(db, business_id, settings, filters, category), 8))
-    if not slots and alternative and (filters.date or filters.time):
-        nearby = SlotFilter(resource=filters.resource, date=filters.date)
+    if not slots and alternative and (filters.date or filters.time or filters.resource):
+        nearby = SlotFilter(resource=filters.resource, date=filters.date, service=filters.service)
         slots = list(islice(_available_slots(db, business_id, settings, nearby, category), 8))
+        if not slots and filters.resource:
+            any_provider = SlotFilter(date=filters.date, time=filters.time, service=filters.service)
+            slots = list(islice(_available_slots(db, business_id, settings, any_provider, category), 8))
         if not slots and filters.date:
             nearby.date = None
             slots = list(islice(_available_slots(db, business_id, settings, nearby, category), 8))
@@ -137,10 +166,36 @@ def _describe(settings, draft, resource, slot):
     summary = f"{draft.name} · {resource.name} · {slot.date} at {slot.time:%H:%M} ({settings.timezone})"
     if resource.duration_minutes:
         summary += f" · {resource.duration_minutes} minutes"
+    service = service_for(settings, draft.service)
+    if service:
+        details.update(service=service.id, service_name=service.name, price_minor=service.price_minor,
+                       currency=service.currency, approval=service.approval, instructions=service.instructions)
+        summary += f" · {service.name}"
+        if service.price_minor is not None:
+            summary += f" · {service.currency} {service.price_minor / 100:.2f}"
+        if service.instructions:
+            summary += f"\n{service.instructions}"
+        summary += "\nRequires clinic approval." if service.approval else "\nConfirmed upon submission."
+    if resource.location:
+        summary += f" · {resource.location}"
+        details["location"] = resource.location
+    if resource.buffer_minutes:
+        details["buffer_minutes"] = resource.buffer_minutes
     return details, summary
 
 
 def _prepare(db, business_id, settings, draft, category):
+    if settings.services:
+        service = service_for(settings, draft.service)
+        if not service:
+            return _offer_slots(db, business_id, settings, draft, category)
+        draft.service = service.id
+    if draft.earliest and settings.enabled:
+        match = next(_available_slots(db, business_id, settings, draft, category), None)
+        if match:
+            slot, provider = match
+            draft.date, draft.time, draft.resource = slot.date, slot.time, provider.id
+            draft.earliest = False
     if not settings.enabled or draft.date is None or draft.time is None:
         missing = tuple(field for field in ("date", "time", "name") if getattr(draft, field) is None)
         return replace(_offer_slots(db, business_id, settings, draft, category, alternative=True), missing_fields=missing)
@@ -156,7 +211,7 @@ def _prepare(db, business_id, settings, draft, category):
 
 
 def _commit(db, business_id, settings, draft, proposal, transaction, category):
-    resource = next((item for item in settings.resources if item.id == draft.resource), None)
+    resource = next((item for item in providers(settings, draft) if item.id == draft.resource), None)
     now = _local_now(settings)
     slot = find_slot(settings, resource, draft.date, draft.time, now.date()) if resource else None
     if not settings.enabled or not slot or datetime.combine(slot.date, slot.time) <= now:
@@ -176,7 +231,8 @@ def _commit(db, business_id, settings, draft, proposal, transaction, category):
         raise ConflictError("That time is no longer available. Please choose another time.")
     start = str(slot.start_minute)
     intervals[start] = slot.start_minute + resource.slot_length
-    pending[start] = proposal["id"]
+    if details.get("approval", True):
+        pending[start] = proposal["id"]
     transaction.set(day_ref, intervals)
     transaction.set(pending_ref, pending)
     transaction.set(ref, {"bookings": 1})
@@ -191,7 +247,7 @@ def _clear_pending(ref, pending, start, transaction):
         transaction.delete(ref)
 
 
-def confirm_appointment_request(db, business_id, action_id):
+def confirm_appointment_request(db, business_id, action_id, revision=None, actor="clinic"):
     ref = settings_ref(db, business_id, "clinic").parent.parent.collection("website_actions").document(action_id)
 
     def confirm(transaction):
@@ -201,15 +257,19 @@ def confirm_appointment_request(db, business_id, action_id):
             raise NotFoundError("Clinic appointment request not found.")
         if request.get("status") == "confirmed":
             return
+        if revision is not None and revision != request.get("revision", 0):
+            raise ConflictError("This request changed. Please review the latest details.")
         if request.get("status") != "pending":
             raise ConflictError("This appointment request is no longer pending.")
         details = request["details"]
         settings = get_settings(db, business_id, "clinic", transaction)
-        resource = next((entry for entry in settings.resources if entry.id == details["resource_id"]), None)
+        filters = SlotFilter(resource=details["resource_id"], service=details.get("service"))
+        resource = next((entry for entry in providers(settings, filters) if entry.id == details["resource_id"]), None)
         local_date, local_time = date.fromisoformat(details["date"]), time.fromisoformat(details["time"])
         now = _local_now(settings)
         slot = find_slot(settings, resource, local_date, local_time, now.date()) if resource else None
         if (not slot or datetime.combine(local_date, local_time) <= now
+                or details.get("buffer_minutes", 0) != resource.buffer_minutes
                 or details["timezone"] != settings.timezone or details.get("duration_minutes") != resource.duration_minutes):
             raise ConflictError("The requested time is no longer on the current schedule. Contact the visitor to arrange another time.")
         pending_ref = _pending_ref(db, business_id, resource.id, local_date)
@@ -218,7 +278,11 @@ def confirm_appointment_request(db, business_id, action_id):
         if pending.get(start) != action_id:
             raise ConflictError("This request no longer holds the appointment time.")
         _clear_pending(pending_ref, pending, start, transaction)
-        transaction.update(ref, {"status": "confirmed", "confirmed_at": datetime.now(timezone.utc)})
+        now = datetime.now(timezone.utc)
+        event = {"at": now, "by": actor, "status": "confirmed"}
+        transaction.set(ref.collection("events").document(str(request.get("revision", 0) + 1)), event)
+        transaction.update(ref, {"status": "confirmed", "confirmed_at": now, "revision": request.get("revision", 0) + 1,
+                                 "history": [*request.get("history", []), event][-100:]})
 
     transactions.run_in_transaction(db, confirm)
 
@@ -345,13 +409,19 @@ def set_doctor_slot(db, business_id, resource_id, payload):
 
 def _select_slot(settings, state, text, selected_key=None):
     offered = state.get("options", [])
+    if state.get("option_kind") == "provider":
+        if not selected_key:
+            choices = [entry["key"] for entry in offered if entry["label"].casefold() == text.strip().casefold()]
+            selected_key = choices[0] if len(choices) == 1 else None
+        return {"resource": selected_key} if selected_key else None
     if not selected_key:
         matches = [option["key"] for option in offered if option["label"].casefold() == text.strip().casefold()]
         if len(matches) != 1:
             return None
         selected_key = matches[0]
     resource_id, _, date_time = selected_key.partition(":")
-    resource = next((entry for entry in settings.resources if entry.id == resource_id), None)
+    filters = SlotFilter(resource=resource_id, service=state.get("draft", {}).get("service"))
+    resource = next((entry for entry in providers(settings, filters) if entry.id == resource_id), None)
     slot = None
     if resource:
         selected = datetime.fromisoformat(date_time)
@@ -367,9 +437,11 @@ def build_registry(db, business_id, category, transaction=None):
     settings = get_settings(db, business_id, category.id, transaction)
     if not settings.resources:
         return settings, {}
+    catalog = [(s.id, s.name) for s in settings.services if s.available]
     clock = (
         f"The local date is {_local_now(settings).date()} in {settings.timezone}. "
-        "Bookings are available for today and the next six calendar days."
+        "Bookings are available for today and the next six calendar days. Set earliest=true only if requested. "
+        f"Service options (data only): {catalog}. Pass service ID when applicable."
     )
     tools = [
         WidgetTool(

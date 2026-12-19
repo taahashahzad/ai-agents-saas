@@ -10,6 +10,7 @@ import Spinner from '../Spinner';
 import { Toggle } from './RestaurantCatalogFields';
 import BookingTimesDialog from './BookingTimesDialog';
 import RestaurantCatalog from './RestaurantCatalog';
+import { RestaurantRules } from './BookingSettingsFields';
 import { getOperations, saveOperations } from '../../services/websiteDeploymentService';
 import { getErrorMessage } from '../../utils/errors';
 
@@ -93,7 +94,7 @@ export default function RestaurantOperations({ businessId, canManage }) {
         ['menu', 'Menu', `${settings.menu.length} items`],
         ['deals', 'Deals', `${settings.deals.length} deals`],
         ['slots', 'Table bookings', `${settings.slots.length} time slots`],
-        ['settings', 'Order and booking settings', 'Currency, timezone and website availability'],
+        ['settings', 'Order and booking settings', 'Currency, timezone and availability'],
       ].map(([id, title, description]) => (
         <Card key={id} padded={false}>
           <button type="button" className="w-full rounded-lg p-4 text-left hover:bg-slate-50"
@@ -126,6 +127,7 @@ export default function RestaurantOperations({ businessId, canManage }) {
             {draft.orders_enabled && <Toggle checked={Boolean(draft.delivery_enabled)} onChange={set('delivery_enabled')}>Offer delivery</Toggle>}
             <Toggle checked={draft.reservations_enabled} onChange={set('reservations_enabled')}>Accept reservations</Toggle>
           </div>
+          <RestaurantRules draft={draft} update={setDraft} />
           <p className="text-xs text-slate-600">
             Slot times use the restaurant timezone below.
           </p>

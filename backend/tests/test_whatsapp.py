@@ -204,3 +204,28 @@ def test_whatsapp_can_confirm_an_order_using_the_shared_checkout(client, make_bu
     result = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()
     assert len(result) == 1 and result[0]["details"]["total_minor"] == 450
     assert result[0]["channel"] == "whatsapp"
+
+def test_whatsapp_fajita_missing_route(client, make_business, evolution, fake_db):
+    from tests.test_agent_intelligence import choose_many
+    provider, rag = evolution
+    business = make_business()
+    agent = create_agent(client, business["id"]).json()
+    instance = connect(client, provider, business, agent)
+    open_connection(client, provider, instance)
+    settings_for(client, business, orders_enabled=True, currency="PKR", currency_decimals=0,
+                 menu=[{"id": key, "name": key.title() + " Pizza", "size": "Small", "price_minor": price}
+                       for key, price in [("tikka", 660), ("fajita", 700), ("vegetable", 550)]])
+    rag.choose("check_menu", query="small pizza")
+    def send(index, text):
+        assert hook(client, provider, instance, message(str(index), text)).status_code == 204
+        return provider.sent[-1][2]
+    assert "Fajita" in send(1, "I want pizza in small.")
+    choose_many(rag, ("prepare_order", {"items": [{"item": "menu:fajita", "quantity": 2}]}))
+    replies = [send(2, "I want to order 2 small fajita."), send(3, "Order.")]
+    assert "contact number" in replies[0] and "checking prices" not in replies[1], replies
+    send(4, "+923001234567")
+    assert "PKR 1400" in send(5, "none")
+    send(6, "place the order")
+    send(6, "place the order")
+    records = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()
+    assert len(records) == 1 and records[0]["details"]["total_minor"] == 1400

@@ -18,6 +18,7 @@ from app.schemas.website_deployment import (
     WebsiteDeploymentUpdate,
 )
 from app.schemas.restaurant import RestaurantSettings
+from app.services import request_management as requests
 from app.services import restaurant_actions, scheduled_bookings, website_deployment_service, widget_tools
 from app.services.guards import require_active_business
 from app.services.membership_service import BUSINESS_ID_RE, BusinessContext
@@ -117,7 +118,8 @@ def list_operations_actions(
     return [
         {
             **{key: record[key] for key in ("id", "kind", "details", "status", "created_at")},
-            "channel": record.get("channel", "website"),
+            "channel": record.get("channel", "website"), "revision": record.get("revision", 0),
+            "history": record.get("history", []), "transitions": requests.transitions(record),
         }
         for snapshot in collection.order_by("created_at", direction=Query.DESCENDING).stream()
         if (record := snapshot.to_dict()) and record.get("business_id") == ctx.business_id
@@ -125,9 +127,30 @@ def list_operations_actions(
     ]
 
 
+@router.post("/operations/{category}/actions", status_code=204, response_class=Response)
+def create_request(category: Literal["restaurant", "clinic"], payload: requests.Manual,
+                   ctx: BusinessContext = Depends(_MANAGE), db: Client = Depends(get_db)):
+    require_active_business(ctx)
+    _require_category(ctx, category)
+    requests.create(db, ctx, category, payload)
+    return Response(status_code=204)
+
+
+@router.patch("/operations/{category}/actions/{action_id}", status_code=204, response_class=Response)
+def update_request(category: Literal["restaurant", "clinic"], action_id: str, payload: requests.Change,
+                   ctx: BusinessContext = Depends(_MANAGE), db: Client = Depends(get_db)):
+    require_active_business(ctx)
+    _require_category(ctx, category)
+    if not BUSINESS_ID_RE.fullmatch(action_id):
+        raise NotFoundError("Request not found.")
+    requests.manage(db, ctx, category, action_id, payload)
+    return Response(status_code=204)
+
+
 @router.patch("/operations/clinic/actions/{action_id}/confirm", status_code=204, response_class=Response)
 def confirm_clinic_action(
     action_id: str,
+    revision: int | None = None,
     ctx: BusinessContext = Depends(_MANAGE),
     db: Client = Depends(get_db),
 ):
@@ -135,7 +158,7 @@ def confirm_clinic_action(
     _require_category(ctx, "clinic")
     if not BUSINESS_ID_RE.fullmatch(action_id):
         raise NotFoundError("Clinic appointment request not found.")
-    scheduled_bookings.confirm_appointment_request(db, ctx.business_id, action_id)
+    scheduled_bookings.confirm_appointment_request(db, ctx.business_id, action_id, revision, ctx.user.uid)
     return Response(status_code=204)
 
 
@@ -143,6 +166,7 @@ def confirm_clinic_action(
 def delete_operation_action(
     category: BusinessType,
     action_id: str,
+    revision: int | None = None,
     ctx: BusinessContext = Depends(_MANAGE),
     db: Client = Depends(get_db),
 ):
@@ -156,16 +180,12 @@ def delete_operation_action(
         record = ref.get(transaction=transaction).to_dict()
         if not record or record.get("business_id") != ctx.business_id or widget_tools.receipt_category(record) != category:
             raise NotFoundError("Website request not found.")
-        details = record["details"]
-        if record.get("kind") == "prepare_reservation":
-            slot = restaurant_actions.slot_usage_ref(db, ctx.business_id, f"{details['date']}T{details['time'][:5]}")
-            used = (slot.get(transaction=transaction).to_dict() or {}).get("guests", 0)
-            transaction.set(slot, {"guests": max(0, used - details["guests"])})
-        elif record.get("kind") == "prepare_clinic_appointment":
-            scheduled_bookings.release_appointment(
-                db, ctx.business_id, details, transaction,
-                pending_id=action_id if record.get("status") == "pending" else None,
-            )
+        if revision is not None and record.get("revision", 0) != revision:
+            raise ConflictError("The request changed. Review it before deleting.")
+        if record["status"] not in ("cancelled", "no_show"):
+            capacity = requests.Capacity(transaction)
+            capacity.release(db, ctx.business_id, record)
+            capacity.flush()
         transaction.delete(ref)
 
     transactions.run_in_transaction(db, delete)

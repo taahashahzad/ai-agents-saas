@@ -7,6 +7,7 @@ import Modal from '../Modal';
 import Notice from '../Notice';
 import Spinner from '../Spinner';
 import ClinicScheduleDialog from './ClinicScheduleDialog';
+import { Dates, Services } from './BookingSettingsFields';
 import DoctorHoursFields from './DoctorHoursFields';
 import { getOperations, saveOperations } from '../../services/websiteDeploymentService';
 import { getErrorMessage } from '../../utils/errors';
@@ -107,11 +108,11 @@ export default function ClinicOperations({ businessId, canManage, onReviewReques
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Doctors</h2>
-          <p className="text-sm text-slate-500">{settings.enabled ? 'Website appointments are on' : 'Website appointments are off'}</p>
+          <p className="text-sm text-slate-500">{settings.enabled ? 'Agent appointments are on' : 'Agent appointments are off'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => open({
-            booking: { enabled: settings.enabled, timezone: settings.timezone },
+            booking: { services: settings.services, holidays: settings.holidays, enabled: settings.enabled, timezone: settings.timezone },
           })}>Booking settings</Button>
           {canManage && <Button onClick={() => openDoctor()}>Add doctor</Button>}
         </div>
@@ -163,6 +164,12 @@ export default function ClinicOperations({ businessId, canManage, onReviewReques
               <Input id="doctor-duration" label="Appointment length (minutes)" type="number" min={1} max={480}
                 required value={doctor.duration_minutes ?? 30} onChange={(event) => editDoctor('duration_minutes', event.target.value)} />
             </div>
+            <Input id="doctor-location" label="Location" value={doctor.location || ''} onChange={e => editDoctor('location', e.target.value)} />
+            <Input id="doctor-buffer" type="number" min="0" max="120" label="Buffer (min)" value={doctor.buffer_minutes ?? 0}
+              onChange={e => editDoctor('buffer_minutes', Number(e.target.value))} />
+            <Dates label="Add a leave date" values={doctor.leave} change={days => editDoctor('leave', days)} />
+            <DoctorHoursFields label="Weekly breaks" hours={doctor.breaks || []} timezone={settings.timezone}
+              onChange={hours => editDoctor('breaks', hours)} />
             <DoctorHoursFields hours={doctor.weekly_hours || []} timezone={settings.timezone}
               onChange={(hours) => editDoctor('weekly_hours', hours)} />
           </fieldset>
@@ -187,8 +194,10 @@ export default function ClinicOperations({ businessId, canManage, onReviewReques
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={editor.booking.enabled}
               onChange={(event) => setEditor({ booking: { ...editor.booking, enabled: event.target.checked } })} />
-            Accept website appointments
+            Accept agent appointments
           </label>
+          <Services booking={editor.booking} doctors={settings.resources}
+            update={changes => setEditor({ booking: { ...editor.booking, ...changes } })} />
         </fieldset>
         <ErrorAlert message={error} />
         {canManage && <Button type="submit" loading={saving}>Save changes</Button>}

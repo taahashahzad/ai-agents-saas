@@ -141,6 +141,7 @@ export default function AgentPlayground({ businessId, agent }) {
       <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h3 className="font-semibold text-slate-900">Test {agent.name}</h3>
+          <p className="text-xs font-medium text-indigo-700">Preview only · No orders or bookings will be submitted.</p>
           <p className="mt-1 text-xs text-slate-500">
             {agent.personality} · {agent.language} · {agent.model}
           </p>

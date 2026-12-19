@@ -5,7 +5,7 @@ from time import perf_counter
 
 from app.core.errors import AppError, ConflictError, ServiceUnavailableError
 from app.schemas.public_widget import PublicWidgetSource
-from app.services import agent_intelligence, conversation_service, public_widget_service, widget_tools, widget_voice
+from app.services import booking_changes, agent_intelligence, conversation_service, public_widget_service, widget_tools, widget_voice
 from app.services.agent_turn import direct_turn, generate_turn
 from app.services.rag_service import RagServiceError
 from app.services.observability import context as telemetry
@@ -39,21 +39,34 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                 yield _event("done", **replay)
                 return
         sources, confirmation, options = [], None, []
-        memory_update = None
+        candidate = memory_update = None
         language = agent_intelligence.action_language(payload.message, conversation.get("reply_language"))
         state = conversation.get("tool_state")
         proposal = (state or {}).get("proposal")
         confirmation_id = payload.confirmation_id
         reply = " ".join(payload.message.casefold().strip().rstrip(".!؟۔").split())
         if proposal and not (payload.voice_message_id or payload.choice_id or confirmation_id) and reply in {
-            "yes", "confirm", "yes confirm", "yes, confirm", "ji haan", "haan confirm", "ہاں", "تصدیق کریں",
+            "جی ہاں", "yes", "confirm", "yes confirm", "yes, confirm", "ji haan", "haan confirm", "ہاں", "تصدیق کریں",
         }:
             confirmation_id = proposal["id"]
-        if confirmation_id:
+        if (proposal and state.get("tool") == "prepare_order" and not payload.voice_message_id and
+                not payload.choice_id and not confirmation_id and reply in {"place the order", "confirm my order", "order confirm kar do"}):
+            confirmation_id = proposal["id"]
+        if confirmation_id and payload.voice_message_id:
+            raise ConflictError("Use the confirmation button to submit this request.")
+        if proposal and payload.voice_message_id and reply in {
+            "yes", "confirm", "yes confirm", "yes, confirm", "place the order", "confirm my order", "ji haan",
+            "haan confirm", "ہاں", "تصدیق کریں", "جی ہاں", "order confirm kar do",
+        }:
+            answer = "Please use the confirmation button to submit this request."
+            confirmation = {"id": proposal["id"], "summary": proposal["summary"]}
+        elif confirmation_id:
             answer = widget_tools.confirm(
                 db, ctx, ref, session, confirmation_id, payload.message,
                 authorize or (lambda transaction: public_widget_service.authorize_deployment(db, session, transaction)),
             )
+        elif not payload.choice_id and (change := booking_changes.prepare(db, ctx, ref, session, conversation, reply, agent)):
+            answer, confirmation = change
         else:
             memory = agent_intelligence.load_memory(agent, conversation)
             direct = None if payload.choice_id else direct_turn(
@@ -71,7 +84,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                     widget_tools.discard_proposal(db, ref, state)
             else:
                 settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business, agent=agent)
-                call = widget_tools.resolve_follow_up(settings, registry, state, payload.message, payload.choice_id)
+                call = widget_tools.resolve_follow_up(settings, registry, state, payload.message, payload.choice_id, conversation.get("order_candidate"))
                 state = widget_tools.discard_proposal(db, ref, state)
                 answer, calls = "", [call] if call else []
                 if call:
@@ -92,6 +105,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                     finally:
                         turn.close()
                     answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
+                    candidate = outcome.candidate
                     memory_update = outcome.memory_update
                     language = outcome.reply_language or language
                     if outcome.status_kind:
@@ -101,7 +115,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                     if outcome.clear_draft:
                         widget_tools.clear_draft(db, ref, state)
                 if calls:
-                    reply, confirmation, options = widget_tools.run_plan(db, ctx, ref, state, settings, registry, calls, language)
+                    reply, confirmation, options = widget_tools.run_plan(db, ctx, ref, state, settings, registry, calls, language, agent.intelligence.human_contact)
                     answer = "\n\n".join(filter(None, (answer, reply)))
 
         result = {
@@ -118,7 +132,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                 return conversation_service.persist_chat(
                     db, ctx, agent.agent_id, payload.message, history_answer, sources, session["conversation_id"],
                     loaded_conversation=loaded, transaction=transaction,
-                    conversation_memory=memory_update,
+                    conversation_memory=memory_update, order_candidate=candidate,
                     reply_language=language,
                 )
             with telemetry.stage("conversation_persistence"):
