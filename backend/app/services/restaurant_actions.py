@@ -196,6 +196,9 @@ def _open_slots(db, business_id, settings, args):
         candidates = times(settings, day)
         if args.time is not None:
             candidates = {args.time: candidates.get(args.time, 0)}
+        elif args.period:
+            start, end = {"morning": (0, 12), "afternoon": (12, 17), "evening": (17, 24)}[args.period]
+            candidates = {t: seats for t, seats in candidates.items() if start <= t.hour < end}
         if not candidates:
             continue
         ledger = day_ref(db, business_id, day).get().to_dict() or {}
@@ -597,6 +600,13 @@ def _reservation(db, business_id, settings, draft):
         "guests": "How many guests will be joining?",
     }
     missing = tuple(field for field in questions if getattr(draft, field) is None)
+    if draft.date and draft.guests and draft.period and not draft.time:
+        filters = SlotSearch(date=draft.date, guests=draft.guests, area=draft.area,
+                             location=draft.location, period=draft.period)
+        options = _slots(db, business_id, settings, filters).answer
+        if "no matching" in options:
+            options += "\n" + _slots(db, business_id, settings, filters.model_copy(update={"period": None})).answer
+        return ToolResult(options + "\nWhat time would you prefer?", missing_fields=("time",))
     if not (draft.guests and draft.date and draft.time):
         return ToolResult(questions[missing[0]], missing_fields=missing)
     try:
@@ -628,7 +638,7 @@ def _reservation_follow_up(settings, state, text, selected_key=None):
         if re.fullmatch(r"(?:kal raat|کل رات) (?:[1-9]|1[0-2]) (?:bajay|baje|بجے)", text):
             return {"date": (_local_now(settings).date() + timedelta(days=1)).isoformat(),
                     "time": f"{int(text.split()[2]) % 12 + 12}:00"}
-        return {"time": target_time(text).isoformat()}
+        return {"time": target_time(re.sub(r" (?:is fine|works for me|works)$", "", text)).isoformat()}
     except ValueError:
         pass
     return None

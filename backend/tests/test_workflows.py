@@ -139,7 +139,7 @@ def test_stale_reschedule_and_notes(client, make_business):
     rag, _, session = setup(client, business)
     day = restaurant(client, business)
     rag.choose("prepare_reservation", name="Ali", guests=4, date=day, time="20:00")
-    review = complete_contact(client, session, stream(client, session, "Table for four at 8 PM")[-1])
+    review = complete_contact(client, session, stream(client, session, "Table for four at 8 PM under Ali")[-1])
     stream(client, session, "yes")
     change = stream(client, session, "Move my reservation to tomorrow at 6 PM")[-1]["confirmation"]
     url = operations_url(business) + "/actions"

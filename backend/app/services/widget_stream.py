@@ -5,6 +5,7 @@ from time import perf_counter
 
 from app.core.errors import AppError, ConflictError, ServiceUnavailableError
 from app.schemas.public_widget import PublicWidgetSource
+from app.services import conversation_engine as engine
 from app.services import booking_changes, agent_intelligence, conversation_service, public_widget_service, widget_tools, widget_voice
 from app.services.agent_turn import direct_turn, generate_turn
 from app.services.rag_service import RagServiceError
@@ -45,21 +46,21 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
         proposal = (state or {}).get("proposal")
         confirmation_id = payload.confirmation_id
         reply = " ".join(payload.message.casefold().strip().rstrip(".!؟۔").split())
-        if proposal and not (payload.voice_message_id or payload.choice_id or confirmation_id) and reply in {
-            "جی ہاں", "yes", "confirm", "yes confirm", "yes, confirm", "ji haan", "haan confirm", "ہاں", "تصدیق کریں",
-        }:
-            confirmation_id = proposal["id"]
-        if (proposal and state.get("tool") == "prepare_order" and not payload.voice_message_id and
-                not payload.choice_id and not confirmation_id and reply in {"place the order", "confirm my order", "order confirm kar do"}):
+        confirms = proposal and engine.confirmation(payload.message, state["tool"])
+        if confirms and channel == "whatsapp" and (
+                not conversation.get("whatsapp_review_id") or conversation["whatsapp_review_id"] != proposal["id"]):
+            raise ConflictError("Please request a fresh review before confirming.")
+        if confirms and not (payload.voice_message_id or payload.choice_id or confirmation_id):
             confirmation_id = proposal["id"]
         if confirmation_id and payload.voice_message_id:
             raise ConflictError("Use the confirmation button to submit this request.")
-        if proposal and payload.voice_message_id and reply in {
-            "yes", "confirm", "yes confirm", "yes, confirm", "place the order", "confirm my order", "ji haan",
-            "haan confirm", "ہاں", "تصدیق کریں", "جی ہاں", "order confirm kar do",
-        }:
+        if confirms and payload.voice_message_id:
             answer = "Please use the confirmation button to submit this request."
             confirmation = {"id": proposal["id"], "summary": proposal["summary"]}
+        elif (channel == "whatsapp" and proposal and not confirmation_id and not proposal.get("change")
+              and reply not in {"no", "no thanks", "nahi", "nhi", "نہیں"}
+              and state.get("awaiting_contact") == "notes" and widget_tools._contact_reply("notes", payload.message)):
+            answer = "No extra notes. Reply YES to confirm the details above."
         elif confirmation_id:
             answer = widget_tools.confirm(
                 db, ctx, ref, session, confirmation_id, payload.message,
@@ -84,40 +85,38 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                     widget_tools.discard_proposal(db, ref, state)
             else:
                 settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business, agent=agent)
-                call = widget_tools.resolve_follow_up(settings, registry, state, payload.message, payload.choice_id, conversation.get("order_candidate"))
-                state = widget_tools.discard_proposal(db, ref, state)
-                answer, calls = "", [call] if call else []
-                if call:
-                    telemetry.intelligence("intent", intents=[registry[call[0]].intent], strategy="follow_up")
-                else:
-                    rag = rag_factory()
-                    if rag is None:
-                        raise ServiceUnavailableError("The website chatbot is temporarily unavailable.",
-                                                      code="widget_runtime_unavailable")
-                    history = conversation_service.history_for(ref)
-                    turn = generate_turn(rag, ctx, agent, payload.message, history, registry, state, memory,
-                                         catalog=widget_tools.planning_catalog(settings, registry))
-                    try:
-                        while True:
-                            yield _event("delta", text=next(turn))
-                    except StopIteration as complete:
-                        outcome = complete.value
-                    finally:
-                        turn.close()
-                    answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
-                    candidate = outcome.candidate
-                    memory_update = outcome.memory_update
-                    language = outcome.reply_language or language
-                    if outcome.status_kind:
-                        reference = outcome.status_reference or conversation.get(f"last_{outcome.status_kind}_reference")
-                        status = widget_tools.request_status(db, ctx, session, reference, outcome.status_kind)
-                        answer = "\n\n".join(filter(None, (answer, widget_tools.localize_action(status, language))))
-                    if outcome.clear_draft:
-                        widget_tools.clear_draft(db, ref, state)
+                context = engine.ReplyContext(agent, payload.message, memory, language, channel,
+                                              conversation.get("whatsapp_number") if channel == "whatsapp" else None)
+                context.previous_reply = conversation.get("last_message_preview", "")
+                turn = engine.interpret(context, rag_factory, ctx, settings, registry, state,
+                                        lambda: conversation_service.history_for(ref), payload.choice_id,
+                                        conversation.get("order_candidate"))
+                try:
+                    while True:
+                        yield _event("delta", text=next(turn))
+                except StopIteration as complete:
+                    outcome = complete.value
+                finally:
+                    turn.close()
+                answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
+                candidate, memory_update = outcome.candidate, outcome.memory_update
+                language = context.language
+                if outcome.status_kind:
+                    reference = outcome.status_reference or conversation.get(f"last_{outcome.status_kind}_reference")
+                    if reference and len(reference) == 10:
+                        reference = conversation.get("public_references", {}).get(reference, reference)
+                    status = widget_tools.request_status(db, ctx, session, reference, outcome.status_kind)
+                    answer = "\n\n".join(filter(None, (answer, widget_tools.localize_action(status, language))))
+                if outcome.clear_draft:
+                    widget_tools.clear_draft(db, ref, state)
+                elif proposal:
+                    state = widget_tools.discard_proposal(db, ref, state)
                 if calls:
-                    reply, confirmation, options = widget_tools.run_plan(db, ctx, ref, state, settings, registry, calls, language, agent.intelligence.human_contact)
+                    reply, confirmation, options = widget_tools.run_plan(db, ctx, ref, state, settings, registry, calls, language, agent.intelligence.human_contact, context)
                     answer = "\n\n".join(filter(None, (answer, reply)))
 
+        telemetry.intelligence("response_selected", path="confirmation" if confirmation_id else
+                               "review" if confirmation else "knowledge" if sources else "conversation")
         result = {
             "answer": answer, "confirmation": confirmation, "options": options,
             "sources": [

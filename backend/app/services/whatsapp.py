@@ -272,7 +272,15 @@ def _customer_text(data):
     text = message.get("conversation") or (extended.get("text") if isinstance(extended, dict) else None)
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
         return None
-    return match[1], external_id, text.strip()
+    context = extended.get("contextInfo") if isinstance(extended, dict) else None
+    quoted = context.get("stanzaId") if isinstance(context, dict) else None
+    stamp = data.get("messageTimestamp")
+    timestamp = int(stamp) if isinstance(stamp, (int, str)) and str(stamp).isdigit() and len(str(stamp)) <= 13 else 0
+    if timestamp > 10**11:
+        timestamp //= 1000
+    if timestamp > now().timestamp() + 300:
+        timestamp = 0
+    return match[1], external_id, text.strip(), quoted if isinstance(quoted, str) else None, timestamp
 
 
 def _text_reply(event):
@@ -288,7 +296,7 @@ def _text_reply(event):
 
 
 def _deliver(db, client, instance, entry, rag_factory):
-    phone, external_id, message = entry
+    phone, external_id, message, quoted, timestamp = entry
     try:
         binding = _authorize(db, instance)
     except NotFoundError:
@@ -318,6 +326,13 @@ def _deliver(db, client, instance, entry, rag_factory):
         if conversation and conversation.get("whatsapp_lease_until", now()) > now():
             raise ServiceUnavailableError("Another message for this chat is being processed.")
         lock = {"whatsapp_lease": lease, "whatsapp_lease_until": now() + timedelta(minutes=3)}
+        previous = conversation or {}
+        stale = timestamp and timestamp < previous.get("whatsapp_last_timestamp", 0)
+        if timestamp and not stale:
+            lock["whatsapp_last_timestamp"] = timestamp
+        outdated = bool(quoted and quoted != previous.get("whatsapp_prompt_id"))
+        if quoted:
+            telemetry.intelligence("quoted_reply", current=not outdated)
         if conversation:
             transaction.update(conversation_ref, lock)
         else:
@@ -326,7 +341,7 @@ def _deliver(db, client, instance, entry, rag_factory):
                 "whatsapp_number": phone, "created_at": now(), "updated_at": now()})
         transaction.set(event_ref, {**event, "phase": "sending" if event else "processing", "lease": lease, "reply": None,
                                     "created_at": event.get("created_at", now()), "updated_at": now()})
-        return (True, event.get("reply"))
+        return (True, event.get("reply"), stale or outdated, event.get("review_id"))
 
     try:
         claimed = transactions.run_in_transaction(db, claim)
@@ -341,18 +356,27 @@ def _deliver(db, client, instance, entry, rag_factory):
             raise NotFoundError("WhatsApp connection changed.")
         return fresh
 
+    review_id = claimed[3]
+
     def settle(phase, *, reply=None, provider_id=None, release=True):
         def change(transaction):
             saved = event_ref.get(transaction=transaction).to_dict() or {}
             conversation = conversation_ref.get(transaction=transaction).to_dict() or {}
             if saved.get("lease") != lease or conversation.get("whatsapp_lease") != lease:
                 raise ConflictError("WhatsApp delivery ownership changed.")
-            transaction.update(event_ref, {"phase": phase, "reply": reply, "provider_message_id": provider_id, "updated_at": now()})
+            transaction.update(event_ref, {"phase": phase, "reply": reply, "review_id": review_id, "provider_message_id": provider_id, "updated_at": now()})
             if release:
-                transaction.update(conversation_ref, {"whatsapp_lease_until": now()})
+                update = {"whatsapp_lease_until": now()}
+                if phase == "sent" and not claimed[2]:
+                    update["whatsapp_prompt_id"] = provider_id
+                    if review_id:
+                        update["whatsapp_review_id"] = review_id
+                transaction.update(conversation_ref, update)
         transactions.run_in_transaction(db, change)
 
     reply = claimed[1]
+    if reply is None and claimed[2]:
+        reply = "That reply refers to an earlier message. Please reply to the latest question."
     if reply is None:
         ctx = BusinessContext(AuthenticatedUser(uid=f"whatsapp-{conversation_id}", email=None),
                               business_id, binding["business"], BusinessRole.member)
@@ -368,6 +392,7 @@ def _deliver(db, client, instance, entry, rag_factory):
             if not end or end.get("type") not in {"done", "error"}:
                 settle("failed")
                 return
+            review_id = (end.get("confirmation") or {}).get("id")
             reply = _text_reply(end)
             settle("sending", release=False)
         except Exception:
@@ -399,6 +424,9 @@ def receive(db, client, instance, payload, rag_factory):
         return _update_from_webhook(db, client, instance, event, data)
     if event != "messages.upsert" or payload.get("type") == "append":
         return
-    for row in (data if isinstance(data, list) else [data]):
-        if isinstance(row, dict) and row.get("type") != "append" and (entry := _customer_text(row)):
-            _deliver(db, client, instance, entry, rag_factory)
+    entries = [entry for row in (data if isinstance(data, list) else [data])
+               if isinstance(row, dict) and row.get("type") != "append" and (entry := _customer_text(row))]
+    if all(entry[-1] for entry in entries):
+        entries.sort(key=lambda entry: entry[-1])
+    for entry in entries:
+        _deliver(db, client, instance, entry, rag_factory)

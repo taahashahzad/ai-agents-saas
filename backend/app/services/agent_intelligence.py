@@ -8,11 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 Intent = Literal[
     "greeting", "thanks", "business_information", "product_inquiry", "price_inquiry",
     "availability", "recommendation", "order_creation", "order_edit", "reservation", "appointment",
-    "order_status", "booking_status", "booking_edit", "complaint", "cancellation", "human_assistance", "language_preference", "clarification", "custom",
+    "order_status", "booking_status", "booking_edit", "complaint", "cancellation", "human_assistance", "language_preference", "clarification", "custom", "frustration", "workflow_update",
 ]
 ReplyLanguage = Literal["en", "ur", "ur-Latn"]
 ROUTE_TOOL = "route_conversation"
-_GREETING = re.compile(r"(?:hi|hello|hey|salaam|salam|assalamu alaikum|اسلام علیکم|السلام علیکم|سلام)")
+_GREETING = re.compile(r"(?:hi|he?l{1,2}o|hey|salaam|salam|assalamu alaikum|اسلام علیکم|السلام علیکم|سلام)")
 _FOLLOW_UP = re.compile(r"^(?:and |what about |how about |what time|how much|is (?:it|that)|does (?:it|that)|اور|کتنے)", re.I)
 # Model text can discuss a request, but only a saved receipt can announce success.
 _COMMIT_CLAIM = re.compile(
@@ -42,8 +42,10 @@ _ORDER_EDIT_QUESTION = re.compile(
 class RouteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     intents: list[Intent] = Field(min_length=1, max_length=4)
+    field_value: str | None = Field(default=None, min_length=1, max_length=300)
+    interaction: Literal["field_reply", "correction", "skip_notes", "frustration", "question", "new_request"] | None = None
     response: Literal["use_tools", "clarify", "unsupported", "cancel_draft", "forget_preferences"] = "use_tools"
-    reference: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+    reference: Annotated[str, Field(pattern=r"^(?:[a-f0-9]{10}|[a-f0-9]{32})$")] | None = None
     reply_language: ReplyLanguage | None = None
     search_query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)] | None = None
     history_excerpt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)] | None = None
@@ -57,7 +59,7 @@ def route_definition():
         "description": (
             "Classify the visitor's intended tasks, including Urdu, informal requests and follow-ups. "
             "Use order_edit when the visitor wants to modify an existing order, including when the change is unspecified or the order was already submitted. "
-            "Call alongside the appropriate business tools to label the visitor's intent. Always include order_creation or order_edit if calling prepare_order. Use alone for "
+            "Call alongside the appropriate business tools to label the visitor's intent. Use order_creation for a new order. For active workflows use interaction to identify field replies, corrections or optional notes completion. Never treat abuse or frustration as customer data. Use alone for "
             "order status, cancellation, complaints, human assistance, insufficient evidence, or a "
             "clarifying question. For a standalone request to speak a language or a question about "
             "speaking it, use language_preference and set reply_language to en, ur or ur-Latn (Roman Urdu). "

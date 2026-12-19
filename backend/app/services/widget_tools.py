@@ -1,7 +1,7 @@
 """Select, stage and confirm tools in a server-owned website conversation."""
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -13,6 +13,8 @@ from uuid import uuid4
 from app.core import transactions
 from app.core.errors import ConflictError
 from app.schemas.restaurant import RestaurantSettings
+from app.services import conversation_engine as engine
+from app.services.conversation_engine import ContactReply
 from app.services import booking_changes, workflow, conversation_service, restaurant_actions, scheduled_bookings
 from app.services.agent_tools import ToolResult
 from app.services.observability import context as telemetry
@@ -73,12 +75,6 @@ def localize_action(text, language):
                 break
         lines.append(line)
     return "\n".join(lines)
-
-
-@dataclass(frozen=True)
-class ContactReply:
-    field: str
-    value: str
 
 
 def get_registry(db, business_id, business, transaction=None, *, agent=None):
@@ -143,9 +139,9 @@ def request_status(db, ctx, session, reference, kind):
 
 
 def _contact(draft):
-    if draft.contact_number is None or draft.notes is None:
+    if draft.contact_number is None:
         return None
-    return {"contact_number": draft.contact_number, "notes": draft.notes}
+    return {"contact_number": draft.contact_number, "notes": draft.notes or ""}
 
 
 def _with_contact(summary, contact):
@@ -201,7 +197,7 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
     started = perf_counter()
     try:
         if isinstance(arguments, ContactReply):
-            data = {arguments.field: arguments.value}
+            data = {**(arguments.patch or {}), arguments.field: arguments.value}
         else:
             data = json.loads(arguments) if isinstance(arguments, str) else arguments
         if not isinstance(data, dict):
@@ -209,7 +205,7 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
         if tool.commit and not isinstance(arguments, ContactReply):
             data = {**data}
             data.pop("contact_number", None)
-            if not previous or previous.get("tool") != name or previous.get("awaiting_contact") != "notes":
+            if not previous or previous.get("tool") != name or (previous.get("awaiting_contact") != "notes" and not previous.get("draft", {}).get("contact_number")):
                 data.pop("notes", None)
         saved = previous["draft"] if tool.commit and previous and previous.get("tool") == name else {}
         changes = {key: value for key, value in data.items() if value is not None}
@@ -226,14 +222,11 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
         if tool.commit and result.details is not None:
             contact = _contact(draft)
             if contact is None:
-                if draft.contact_number is None:
-                    state["awaiting_contact"] = "contact_number"
-                    result = ToolResult("What contact number should we use for this request?", missing_fields=("contact_number", "notes") if draft.notes is None else ("contact_number",))
-                else:
-                    state["awaiting_contact"] = "notes"
-                    result = ToolResult("Any additional details for this request? Reply \"none\" if there are no notes. Please share logistics only.",
-                                        missing_fields=("notes",))
+                state["awaiting_contact"] = "contact_number"
+                result = ToolResult("What contact number should we use for this request?", missing_fields=("contact_number",))
             else:
+                if draft.notes is None:
+                    state["awaiting_contact"] = "notes"
                 result = ToolResult(_with_contact(result.answer, contact), details={**result.details, **contact})
         if (result.offered and name == "list_clinic_providers" and not (previous or {}).get("draft")
                 and registry.get("prepare_clinic_appointment") and registry["prepare_clinic_appointment"].commit):
@@ -259,7 +252,8 @@ def _prepare_tool(db, ctx, previous, settings, registry, name, arguments):
             for line in state["draft"]["items"]:
                 if not line.get("addons"):
                     line.pop("addons", None)
-        if state is not None and name == "prepare_order" and result.missing_fields and draft.items:
+        if (state is not None and name == "prepare_order" and result.missing_fields and draft.items
+                and state["draft"].get("items") != (previous or {}).get("draft", {}).get("items")):
             catalog = {entry.key: entry for entry in entries_for(settings)}
             if all(line.item in catalog and line.quantity for line in draft.items):
                 cart = ", ".join(f"{line.quantity} × {catalog[line.item].label}" for line in draft.items)
@@ -338,14 +332,16 @@ def _prepare_plan(db, ctx, previous, settings, registry, calls):
     return state, result, registry.get(calls[primary][0])
 
 
-def preview_plan(db, ctx, previous, settings, registry, calls):
+def preview_plan(db, ctx, previous, settings, registry, calls, context=None):
     state, result, _ = _prepare_plan(db, ctx, previous, settings, registry, calls)
     if state:
         workflow.advance(previous, state, result)
     answer = _with_options(result)
     if result.details is not None:
         answer += "\n\nPreview only. Submit requests through the website widget."
-        state = {}
+        answer += " You may also add additional details."
+    elif state:
+        answer = engine.compose(context, previous, state, result, answer)
     return answer, state
 
 
@@ -360,7 +356,7 @@ def _contact_reply(field, text):
         if re.fullmatch(r"\+?[0-9(). -]+", phone) and 7 <= sum(c.isdigit() for c in phone) <= 15:
             return ContactReply(field, phone)
     if field == "notes":
-        if re.fullmatch(r"(?:no|none|no notes|nothing|nothing else|no thanks|no thank you|nahi|nhi|kuch nahi|نہیں|کچھ نہیں|کوئی نہیں)[.!۔]?", text, flags=re.I):
+        if re.fullmatch(r"(?:done|proceed|continue|let['’]s go|that['’]s all|no|none|no notes|nothing|nothing else|no thanks|no thank you|nahi|nhi|(?:aur )?kuch nahi|نہیں|کچھ نہیں|کوئی نہیں)[.!۔]?", text, flags=re.I):
             return ContactReply(field, "")
     return None
 
@@ -390,13 +386,20 @@ def resolve_follow_up(settings, registry, state, text, choice_id=None, candidate
             if candidate.direct_arguments and (arguments := candidate.direct_arguments(text)) is not None:
                 return candidate.name, arguments
     if tool and tool.commit and not choice_id:
+        if state.get("awaiting_contact") == "notes":
+            phone = _contact_reply("contact_number", text)
+            if phone:
+                return tool.name, phone
         if tool.name == "prepare_clinic_appointment":
             if state.get("workflow", {}).get("expected") == "service":
                 service = scheduled_bookings.service_for(settings, reply)
                 if service:
                     return tool.name, {"service": service.id}
-            if reply in {"earliest", "earliest available", "first available", "as soon as possible"}:
-                return tool.name, {"earliest": True}
+            if reply in {"the earliest one", "earliest", "earliest available", "first available", "as soon as possible"}:
+                if state.get("options") and state.get("option_kind") == "slot":
+                    selected = state["options"][0]["key"]
+                else:
+                    return tool.name, {"earliest": True}
         if tool.name == "prepare_order" and reply in {"review cart", "show my cart", "checkout"}:
             return tool.name, {}
         contact = _contact_reply(state.get("awaiting_contact"), text)
@@ -411,7 +414,7 @@ def resolve_follow_up(settings, registry, state, text, choice_id=None, candidate
     return None
 
 
-def run_plan(db, ctx, ref, previous, settings, registry, calls, language="en", human_contact=None):
+def run_plan(db, ctx, ref, previous, settings, registry, calls, language="en", human_contact=None, context=None):
     state, result, tool = _prepare_plan(db, ctx, previous, settings, registry, calls)
     if state is None:
         return localize_action(result.answer, language), None, []
@@ -455,19 +458,26 @@ def run_plan(db, ctx, ref, previous, settings, registry, calls, language="en", h
         transaction.update(ref, {"tool_state": state})
 
     transactions.run_in_transaction(db, stage)
+    telemetry.intelligence("workflow_saved", workflow=state["tool"], revision=metadata.revision,
+                           expected=metadata.expected, phase=metadata.phase, attempts=metadata.repeats)
     if proposal:
         message = (
             "Review the details and send your request to the clinic for confirmation."
             if tool.name == "prepare_clinic_appointment" and result.details.get("approval", True) else "Review the details and confirm to continue."
         )
-        return localize_action(message, language), {"id": proposal["id"], "summary": localize_action(proposal["summary"], language)}, []
+        message = localize_action(message, language)
+        if state.get("awaiting_contact") == "notes":
+            message += {"ur": " مزید ہدایات بھی دے سکتے ہیں۔", "ur-Latn": " Koi aur hidayat ho to bata dein."}.get(
+                language, " You can also add any additional details.")
+        return message, {"id": proposal["id"], "summary": localize_action(proposal["summary"], language)}, []
     if tool.text_choices or result.offered:
-        return localize_action(_with_options(result), language), None, []
+        fallback = localize_action(_with_options(result), language)
+        return engine.compose(context, previous, state, result, fallback), None, []
     options = [
         {"id": saved["id"], "label": option.label, "price": option.price, "description": option.description}
         for saved, option in zip(state.get("options", []), result.options)
     ]
-    return localize_action(result.answer, language), None, options
+    return engine.compose(context, previous, state, result, localize_action(result.answer, language)), None, options
 
 
 def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
@@ -528,7 +538,7 @@ def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
         draft = tool.schema.model_validate(state["draft"])
         contact = _contact(draft)
         if contact is None or any(proposal["details"].get(key) != value for key, value in contact.items()):
-            raise ConflictError("Please provide a contact number and answer the additional details question before confirming.")
+            raise ConflictError("Please review your contact number before confirming.")
         original_details = {key: value for key, value in proposal["details"].items() if key not in contact}
         details, summary = tool.commit(db, ctx.business_id, settings, draft, {**proposal, "details": original_details}, transaction)
         label = {"delivery": "Delivery order placed", "dine_in": "Dine-in order placed"}.get(details.get("fulfillment"), tool.success_label)
@@ -536,7 +546,10 @@ def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
         if auto:
             label = "Clinic appointment confirmed"
         language = current.get("reply_language", "en")
-        answer = _receipt_reply(localize_action(label, language), summary, contact, confirmation_id, "" if auto else tool.success_note)
+        public = confirmation_id[:10]
+        if public in current.get("public_references", {}):
+            public = confirmation_id
+        answer = _receipt_reply(localize_action(label, language), summary, contact, public, "" if auto else tool.success_note)
         answer = localize_action(answer, language)
         transaction.set(receipt_ref, {
             "id": confirmation_id, "kind": tool.name, "version": 2, "revision": 1, "agent_id": session["agent_id"],
@@ -548,7 +561,10 @@ def confirm(db, ctx, ref, session, confirmation_id, message, authorize):
             "created_at": datetime.now(timezone.utc),
         })
         reference_field = "last_order_reference" if tool.name == "prepare_order" else "last_booking_reference"
-        transaction.update(ref, {"tool_state": None, reference_field: confirmation_id, "workflow_result": "submitted"})
+        references = dict(list(current.get("public_references", {}).items())[-49:])
+        references[public] = confirmation_id
+        transaction.update(ref, {"tool_state": None, reference_field: confirmation_id, "workflow_result": "submitted",
+                                 "public_references": references})
         conversation_service.persist_chat(
             db, ctx, session["agent_id"], message, answer, [], ref.id,
             loaded_conversation=(ref, current), transaction=transaction,

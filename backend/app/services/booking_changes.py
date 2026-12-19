@@ -51,12 +51,14 @@ def owned(db, ctx, session, key, tx):
 
 def prepare(db, ctx, ref, session, conversation, reply, agent):
     match = re.fullmatch(r"(?:please )?(cancel|move|reschedule|change) (?:my |the )?(?:appointment|reservation|booking)"
-                         r"(?: ([a-f0-9]{32}))?(?: (?:to|for) (.+))?", reply)
+                         r"(?: ([a-f0-9]{10}|[a-f0-9]{32}))?(?: (?:to|for) (.+))?", reply)
     if not match:
         return None
     if (conversation.get("tool_state") or {}).get("draft"):
         return "Finish or discard your current draft before changing a submitted booking.", None
     key = match[2] or conversation.get("last_booking_reference")
+    if key and len(key) == 10:
+        key = conversation.get("public_references", {}).get(key)
     if not key:
         return "Please include the booking reference from this chat.", None
 

@@ -206,6 +206,7 @@ class OrderInput(OrderDraft):
 
 
 class ReservationDraft(StrictModel, RequestContact):
+    period: Literal["morning", "afternoon", "evening"] | None = None
     area: Literal["indoor", "outdoor"] | None = None
     location: Name | None = None
     name: Name | None = None
@@ -220,6 +221,7 @@ class ReservationDraft(StrictModel, RequestContact):
 
 
 class SlotSearch(StrictModel):
+    period: Literal["morning", "afternoon", "evening"] | None = None
     area: Literal["indoor", "outdoor"] | None = None
     location: Name | None = None
     date: CalendarDate | None = None

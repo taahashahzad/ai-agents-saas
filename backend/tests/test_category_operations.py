@@ -29,7 +29,7 @@ def test_clinic_widget_books_only_its_own_doctors(client, make_business):
     category = "clinic"
     prepare = "prepare_clinic_appointment"
     availability = "check_clinic_appointment_slots"
-    book_message = "Book an appointment"
+    book_message = "Book an appointment for Jordan"
     lookup_message = "Show appointment availability"
     business = make_business(business_type=category)
     rag, deployment, session = setup(client, business)
@@ -100,7 +100,7 @@ def test_category_change_blocks_a_previously_staged_booking(client, make_busines
     assert client.put(clinic, json=config, headers=owner).status_code == 200
     rag.choose("prepare_clinic_appointment", name="Sam", resource="first",
                date=config["slots"][0]["date"], time="15:30")
-    proposal = complete_contact(client, session, stream(client, session, "Book an appointment")[-1])
+    proposal = complete_contact(client, session, stream(client, session, "Book an appointment for Sam")[-1])
     change = client.patch(f"/api/v1/businesses/{business['id']}", json={"business_type": "restaurant"}, headers=owner)
     assert change.status_code == 200
     assert stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["type"] == "error"
@@ -138,7 +138,7 @@ def test_weekly_hours_roll_forward_and_manual_bookings_block_the_widget(client, 
     ]}
 
     rag.choose("prepare_clinic_appointment", name="Sam", resource="first", date=monday["date"], time="09:00")
-    proposal = complete_contact(client, session, stream(client, session, "Book an appointment")[-1])
+    proposal = complete_contact(client, session, stream(client, session, "Book an appointment for Sam")[-1])
     change = {"date": monday["date"], "time": "09:00", "booked": True}
     assert client.patch(schedule_url, json=change, headers=owner).status_code == 204
     assert stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]["type"] == "error"
@@ -150,7 +150,7 @@ def test_weekly_hours_roll_forward_and_manual_bookings_block_the_widget(client, 
 
     session = initialize(client, deployment["deployment_id"]).json()
     rag.choose("prepare_clinic_appointment", name="Sam", resource="first", date=monday["date"], time="09:00")
-    proposal = complete_contact(client, session, stream(client, session, "Book an appointment")[-1])
+    proposal = complete_contact(client, session, stream(client, session, "Book an appointment for Sam")[-1])
     assert "Clinic appointment request sent" in stream(
         client, session, "Confirm", confirmation_id=proposal["id"],
     )[-1]["answer"]
@@ -182,7 +182,7 @@ def test_doctors_have_independent_lengths_and_deleting_frees_the_appointment(cli
     config["slots"].append({"resource_id": "second", "date": day, "time": "15:45"})
     assert client.put(url, json=config, headers=owner).status_code == 200
     rag.choose("prepare_clinic_appointment", name="Sam", resource="first", date=day, time="15:30")
-    initial = stream(client, session, "Book an appointment")[-1]
+    initial = stream(client, session, "Book an appointment for Sam")[-1]
     assert initial["confirmation"] is None
     assert "contact number" in initial["answer"]
     assert "additional details" in stream(client, session, "03001234567")[-1]["answer"]
@@ -217,7 +217,7 @@ def test_two_clinics_with_identical_slot_keys_have_separate_capacity(client, mak
         assert client.put(url, json=config, headers=owner).status_code == 200
         rag.choose("prepare_clinic_appointment", name=visitor, resource="first",
                    date=config["slots"][0]["date"], time="15:30")
-        proposal = complete_contact(client, session, stream(client, session, "Book an appointment")[-1])
+        proposal = complete_contact(client, session, stream(client, session, f"Book an appointment for {visitor}")[-1])
         assert "Clinic appointment request sent" in stream(
             client, session, "Confirm", confirmation_id=proposal["id"],
         )[-1]["answer"]

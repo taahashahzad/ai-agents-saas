@@ -289,7 +289,7 @@ def test_delivery_with_variant_split_creates_the_dashboard_order(client, make_bu
     assert "USD 35.50" in proposal["summary"] and "Ali" in proposal["summary"]
     assert not any("/website_actions/" in key for key in fake_db.docs)
     completed = stream(client, session, "Yes")[-1]
-    assert "Delivery order placed" in completed["answer"] and proposal["id"] in completed["answer"]
+    assert "Delivery order placed" in completed["answer"] and proposal["id"][:10] in completed["answer"]
     records = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()
     details = records[0]["details"]
     assert [(item["id"], item["quantity"]) for item in details["items"]] == [("large", 1), ("medium", 1)]

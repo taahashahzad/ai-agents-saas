@@ -3,6 +3,7 @@ from app.core.errors import ConflictError
 from app.core import transactions
 from app.schemas.agent import AgentOut, AgentStatus
 from app.schemas.conversation import AgentChatIn, AgentChatOut
+from app.services import conversation_engine as engine
 from app.services import agent_intelligence, agent_service, conversation_service, widget_tools
 from app.services.agent_orchestrator import run_agent
 from app.services.agent_turn import complete_turn, direct_turn, generate_turn
@@ -53,23 +54,18 @@ def chat_agent(
         history = conversation_service.history_for(loaded[0]) if loaded else []
         settings, registry = widget_tools.get_registry(db, ctx.business_id, ctx.business, agent=agent)
     if not direct and registry:
-        call = widget_tools.resolve_follow_up(settings, registry, previous, payload.message, candidate=record.get("preview_order_candidate"))
-        answer, calls = "", [call] if call else []
-        if call:
-            telemetry.intelligence("intent", intents=[registry[call[0]].intent], strategy="follow_up")
-        if not call:
-            outcome = complete_turn(generate_turn(rag, ctx, agent, payload.message, history, registry, previous, memory,
-                                                  catalog=widget_tools.planning_catalog(settings, registry)))
-            answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
-            candidate = outcome.candidate
-            memory_update = outcome.memory_update
-            language = outcome.reply_language or language
-            if outcome.status_kind:
-                answer = "\n\n".join(filter(None, (answer, "Check the reference in the original website chat.")))
-            if outcome.clear_draft:
-                state = {}
+        context = engine.ReplyContext(agent, payload.message, memory, language, "preview")
+        outcome = complete_turn(engine.interpret(context, lambda: rag, ctx, settings, registry, previous,
+                                                 lambda: history, candidate=record.get("preview_order_candidate")))
+        answer, sources, calls = outcome.answer, outcome.sources, outcome.calls
+        candidate, memory_update = outcome.candidate, outcome.memory_update
+        language = context.language
+        if outcome.status_kind:
+            answer = "\n\n".join(filter(None, (answer, "Check the reference in the original website chat.")))
+        if outcome.clear_draft:
+            state = {}
         if calls:
-            reply, state = widget_tools.preview_plan(db, ctx, previous, settings, registry, calls)
+            reply, state = widget_tools.preview_plan(db, ctx, previous, settings, registry, calls, context)
             answer = "\n\n".join(filter(None, (answer, widget_tools.localize_action(reply, language))))
     elif not direct:
         response, memory_update = run_agent(db, ctx, agent_id, payload.message, history, rag, agent=agent, memory=memory)

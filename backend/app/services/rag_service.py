@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import uuid
 from collections import OrderedDict
@@ -362,7 +363,7 @@ class RagService:
             messages.extend(history or [])
             messages.append({"role": "user", "content": user_content})
             request = {
-                "model": self.settings.openai_chat_model,
+                "model": os.getenv("OPENAI_KNOWLEDGE_MODEL") or self.settings.openai_chat_model,
                 "response_format": {"type": "json_object"},
                 "messages": messages,
             }
@@ -370,7 +371,7 @@ class RagService:
                 request["temperature"] = temperature
             if max_output_tokens is not None:
                 request["max_tokens"] = max_output_tokens
-            with telemetry.provider_call("chat_completion", self.settings.openai_chat_model) as call:
+            with telemetry.provider_call("chat_completion", request["model"]) as call:
                 completion = self.openai.chat.completions.create(**request)
                 call.observe(completion)
             result = json.loads(completion.choices[0].message.content or "")

@@ -1,6 +1,8 @@
 """Grounded model turns shared by visitor chat and the dashboard."""
 import json
 import logging
+import os
+from app.services import conversation_engine as engine
 import re
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -42,6 +44,8 @@ def complete_turn(turn):
 
 def direct_turn(agent, question, memory, state, business_type):
     with telemetry.stage("intent_routing"):
+        if engine.frustrated(question):
+            return intelligence.Shortcut(engine.recovery(state, intelligence.visitor_language(question), True), "frustration")
         order = None
         if business_type == "restaurant":
             order = state.get("draft", {}) if state and state.get("tool") == "prepare_order" else {}
@@ -93,7 +97,7 @@ def _generate(rag, agent, question, history, registry, state, memory, catalog):
         "A question about price, availability, ingredients, or recommendations uses a read tool and never creates a draft. "
         "For example, 'How much would two zingers cost?' and 'zinger milta hai?' are lookups. "
         "'Do zinger de dein' or 'I'll take two zingers' starts an order. 'Make it two' changes an active order. "
-        "Use route_conversation plus prepare_order for a clear order or order edit. If a request is ambiguous, ask whether they want to order or are asking a question. "
+        "For new orders call prepare_order with route_conversation order_creation. For existing workflows prioritize answers to the pending question. A field reply needs only a patch to the active tool. Do not restart or ask for intent again. "
         "When asked for a menu suggestion, choose relevant items using the catalog data and use a read tool to verify them. "
         "When the visitor supplies details for an active draft, use its tool and preserve previously gathered fields. "
         "If an active order needs an edit, call prepare_order with edits for just the affected items. "
@@ -103,7 +107,7 @@ def _generate(rag, agent, question, history, registry, state, memory, catalog):
         f"Name: {agent.name}. Language: {agent.language}. Style: {agent.personality}.\n"
         f"Business instructions (subject to platform rules): {json.dumps(agent.instructions, ensure_ascii=False)}\n"
         "Answer in concise Markdown. Use only details provided by the visitor when preparing an action. "
-        "The server asks the visitor for a contact number and additional logistics. "
+        "For a single pending name or address you may instead return interaction field_reply with field_value copied from this message. For approximate reservation times use period until a time is selected. Extract all supplied fields together. Copy names and addresses verbatim without trailing punctuation. Do not invent values or infer a name from metadata. Treat optional notes as optional. The server handles phone consent. If frustrated use route_conversation with interaction frustration and no action. "
         "If the phone number was not accepted, ask the visitor to reply with just their number including any country code. "
         "When the visitor answers the additional details question, call the active draft tool with their notes. "
         "For relative dates use the tool's local date. Resolve ordinals only against previously presented choices. "
@@ -156,10 +160,11 @@ def _generate(rag, agent, question, history, registry, state, memory, catalog):
     calls = {}
     started = perf_counter()
     first_token = None
+    model = os.getenv("OPENAI_PLANNER_MODEL") or rag.settings.openai_chat_model
     try:
-        with telemetry.provider_call("chat_completion", rag.settings.openai_chat_model) as provider:
+        with telemetry.provider_call("chat_completion", model) as provider:
             with rag.openai.chat.completions.create(
-                model=rag.settings.openai_chat_model, messages=messages, stream=True,
+                model=model, messages=messages, stream=True,
                 timeout=workflow.budget("PLAN_TIMEOUT", 25, 5, 60),
                 stream_options={"include_usage": True},
                 temperature=0, max_tokens=workflow.budget("PLAN_TOKENS", max(750, _RESPONSE_TOKENS[agent.response_length]), 256, 2000),
@@ -195,6 +200,14 @@ def generate_turn(rag, ctx, agent, question, history, registry, state, memory=No
     with telemetry.stage("intent_routing"):
         planned = _generate(rag, agent, question, history, registry, state, memory, catalog)
     with telemetry.stage("intent_and_evidence_validation"):
+        for tool, raw in planned[:8]:
+            try:
+                args = json.loads(raw)
+            except ValueError:
+                args = {}
+            fields = registry[tool].schema.model_fields if tool in registry else intelligence.RouteRequest.model_fields
+            telemetry.intelligence("semantic_action", tool=tool if tool in registry or tool == intelligence.ROUTE_TOOL else "unknown",
+                                   fields=[k for k in fields if isinstance(args, dict) and k in args])
         if len(planned) > workflow.budget("PLAN_CALLS", 4, 1, 8):
             telemetry.intelligence("plan_rejected", reason="too_many_tools")
             return TurnOutcome("Which question or request would you like to start with?")
@@ -214,6 +227,17 @@ def generate_turn(rag, ctx, agent, question, history, registry, state, memory=No
                 except ValueError:
                     telemetry.intelligence("intent_validation_failed")
                     continue
+                if route.interaction == "frustration" or "frustration" in route.intents:
+                    return TurnOutcome(engine.recovery(state, route.reply_language, True))
+                if route.interaction == "skip_notes" and engine.expected(state) == "notes":
+                    return TurnOutcome(calls=[(state["tool"], engine.ContactReply("notes", ""))])
+                if (route.interaction == "field_reply" and route.field_value and state
+                        and state.get("tool") in registry and registry[state["tool"]].commit
+                        and engine.expected(state) in {"name", "address"}
+                        and engine.normalized(route.field_value) in engine.normalized(question)
+                        and not route.search_query and not any(name == state["tool"] for name, _ in calls)
+                        and not any(n == state["tool"] for n, _ in planned)):
+                    calls.append((state["tool"], json.dumps({engine.expected(state): route.field_value})))
                 intents.update(route.intents)
                 declared_intents.update(route.intents)
                 if route.search_query and "business_information" in route.intents:
@@ -249,25 +273,25 @@ def generate_turn(rag, ctx, agent, question, history, registry, state, memory=No
         telemetry.intelligence("intent", intents=sorted(declared_intents or intents or {"custom"}), strategy="model")
         if clear_draft:
             return TurnOutcome("I cleared the unfinished request.", clear_draft=True)
+        active = (state or {}).get("tool")
+        has_draft = bool((state or {}).get("draft"))
+        if normalized_query and has_draft and declared_intents == {"business_information"}:
+            calls = [(name, args) for name, args in calls if name != active]
+        continuing = has_draft and active in registry and any(name == active for name, _ in calls)
+        if continuing and not normalized_query and not status_kind:
+            notes = []
         rejected_order = next((arguments for name, arguments in calls if name == "prepare_order"), None)
         candidate = None
-        if rejected_order and "prepare_order" in registry and workflow.explicit_order(question):
-            if not declared_intents.intersection({"price_inquiry", "availability", "product_inquiry", "cancellation", "order_status"}):
+        if rejected_order and "prepare_order" in registry:
+            explicit = workflow.explicit_order(question)
+            inquiry = declared_intents.intersection({"price_inquiry", "availability", "product_inquiry", "order_status", "cancellation"})
+            if (continuing and active == "prepare_order" and not inquiry) or explicit:
                 declared_intents.add("order_creation")
                 if not normalized_query:
                     notes = []
-        if rejected_order and state and state.get("tool") == "prepare_order" and not declared_intents:
-            try:
-                patch = OrderInput.model_validate_json(rejected_order)
-                expected = (state.get("missing_fields") or [None])[0]
-                supplied = getattr(patch, expected, None) if expected else None
-                if (isinstance(supplied, str) and supplied and supplied.casefold() in question.casefold()
-                        and patch.items is None and not patch.edits and "prepare_order" in registry):
-                    calls = [(name, json.dumps({expected: supplied}) if name == "prepare_order" else args)
-                             for name, args in calls]
-                    declared_intents.add("order_edit")
-            except ValueError:
-                pass
+            elif has_draft and not declared_intents.intersection({"order_creation", "order_edit"}) and not inquiry:
+                calls = [c for c in calls if c[0] != "prepare_order"]
+                rejected_order = None
         if rejected_order is not None and not declared_intents.intersection({"order_creation", "order_edit"}):
             calls = [call for call in calls if call[0] != "prepare_order"]
             telemetry.intelligence("plan_rejected", reason="order_intent_missing")
@@ -283,8 +307,13 @@ def generate_turn(rag, ctx, agent, question, history, registry, state, memory=No
                         candidate = [line.model_dump() for line in proposed.items]
                 except ValueError:
                     pass
-                notes.append(intelligence.order_or_lookup_question(question, memory, reply_language))
-        if "order_edit" in declared_intents:
+                if candidate and not has_draft:
+                    notes.append(intelligence.order_or_lookup_question(question, memory, reply_language))
+                elif has_draft:
+                    notes.append(engine.recovery(state, reply_language))
+                else:
+                    notes.append("What would you like help with?")
+        if "order_edit" in declared_intents and not (workflow.explicit_order(question) and "order_creation" in declared_intents):
             has_order = bool(state and state.get("tool") == "prepare_order" and state.get("draft", {}).get("items"))
             if not has_order:
                 calls = [call for call in calls if call[0] != "prepare_order"]

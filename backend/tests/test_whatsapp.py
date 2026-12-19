@@ -223,8 +223,9 @@ def test_whatsapp_fajita_missing_route(client, make_business, evolution, fake_db
     choose_many(rag, ("prepare_order", {"items": [{"item": "menu:fajita", "quantity": 2}]}))
     replies = [send(2, "I want to order 2 small fajita."), send(3, "Order.")]
     assert "contact number" in replies[0] and "checking prices" not in replies[1], replies
-    send(4, "+923001234567")
-    assert "PKR 1400" in send(5, "none")
+    assert "PKR 1400" in send(4, "+923001234567")
+    reminder = send(5, "none")
+    assert "Reply YES" in reminder and "PKR" not in reminder
     send(6, "place the order")
     send(6, "place the order")
     records = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()

@@ -90,7 +90,7 @@ def complete_contact(client, session, response):
     assert response["confirmation"] is None
     assert "contact number" in response["answer"]
     notes = stream(client, session, "+92 300 1234567")[-1]
-    assert notes["confirmation"] is None
+    assert notes["confirmation"] is not None  # notes are optional, review is already available
     assert "additional details" in notes["answer"]
     return stream(client, session, "None")[-1]["confirmation"]
 
@@ -167,7 +167,7 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
 
     record = stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1]
     assert "Pickup order placed" in record["answer"]
-    assert proposal["id"] in record["answer"]
+    assert proposal["id"][:10] in record["answer"]
     assert stream(client, session, "Confirm", confirmation_id=proposal["id"])[-1] == record
     records = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()
     assert len(records) == 1

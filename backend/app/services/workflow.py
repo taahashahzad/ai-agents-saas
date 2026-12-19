@@ -21,6 +21,8 @@ class Workflow(BaseModel):
     expected: str = ""
     question: str = ""
     repeats: int = 0
+    last_operation: str = ""
+    purpose: str = ""
 
 
 def advance(previous, state, result):
@@ -41,7 +43,8 @@ def advance(previous, state, result):
         phase = "collecting" if expected else "editing"
     repeated = (bool(expected) and old.get("expected") == expected and prior.get("draft") == state.get("draft")
                 and prior.get("options") == state.get("options"))
-    meta = Workflow(phase=phase, revision=old.get("revision", 0) + 1, updated_at=now,
+    meta = Workflow(last_operation=state["tool"] if not result.failed else old.get("last_operation", ""),
+                    purpose="review" if phase == "review" else expected or phase, phase=phase, revision=old.get("revision", 0) + 1, updated_at=now,
                     created_at=old.get("created_at", now), expected=expected,
                     question=result.answer.splitlines()[-1][:240] if expected and result.answer else "",
                     repeats=old.get("repeats", 0) + 1 if repeated else 0)
