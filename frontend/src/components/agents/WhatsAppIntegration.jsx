@@ -77,7 +77,7 @@ export default function WhatsAppIntegration({ businessId, agents, canManage }) {
   return <Card>
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-slate-900">WhatsApp</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Connection settings</h2>
         <p className="mt-1 text-sm text-slate-600">Connect your business number to an agent.</p>
       </div>
       <ErrorAlert message={error} onRetry={() => { setError(''); setRetry((count) => count + 1); }} />

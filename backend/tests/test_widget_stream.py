@@ -173,6 +173,7 @@ def test_pickup_order_requires_explicit_scoped_idempotent_confirmation(client, m
     assert len(records) == 1
     assert records[0]["id"] == proposal["id"]
     assert records[0]["details"]["total_minor"] == 2500
+    assert records[0]["channel"] == "website"
     assert records[0]["details"]["contact_number"] == "+92 300 1234567"
     assert records[0]["details"]["notes"] == ""
     action = operations_url(business) + f"/actions/{proposal['id']}"

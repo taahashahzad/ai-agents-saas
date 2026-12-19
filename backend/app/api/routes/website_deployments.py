@@ -115,7 +115,10 @@ def list_operations_actions(
     _require_category(ctx, category)
     collection = db.collection("businesses").document(ctx.business_id).collection("website_actions")
     return [
-        {key: record[key] for key in ("id", "kind", "details", "status", "created_at")}
+        {
+            **{key: record[key] for key in ("id", "kind", "details", "status", "created_at")},
+            "channel": record.get("channel", "website"),
+        }
         for snapshot in collection.order_by("created_at", direction=Query.DESCENDING).stream()
         if (record := snapshot.to_dict()) and record.get("business_id") == ctx.business_id
         and widget_tools.receipt_category(record) == category

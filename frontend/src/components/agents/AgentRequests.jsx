@@ -17,7 +17,17 @@ const statusLabels = { pending: 'Awaiting confirmation', received: 'Received', c
 
 function requestLabel(request) {
   if (request.kind === 'prepare_order' && request.details?.fulfillment === 'delivery') return 'Delivery order';
-  return labels[request.kind] || 'Website request';
+  return labels[request.kind] || 'Agent request';
+}
+
+function ChannelBadge({ channel }) {
+  const whatsapp = channel === 'whatsapp';
+  return (
+    <span className={'inline-flex rounded-full px-2 py-1 text-xs font-medium ' +
+      (whatsapp ? 'bg-emerald-50 text-emerald-800' : 'bg-indigo-50 text-indigo-800')}>
+      {whatsapp ? 'WhatsApp' : 'Website Chatbot'}
+    </span>
+  );
 }
 
 function requestTime(request) {
@@ -51,7 +61,7 @@ function RequestDetails({ kind, details }) {
   </>;
 }
 
-export default function ConfirmedWebsiteRequests({ businessId, category, canManage, initialRequestId, onCloseRequest }) {
+export default function AgentRequests({ businessId, category, canManage, initialRequestId, onCloseRequest }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -70,7 +80,7 @@ export default function ConfirmedWebsiteRequests({ businessId, category, canMana
       const data = await listOperationsActions(businessId, category);
       if (id === loadId.current) setRequests(data);
     } catch (err) {
-      if (id === loadId.current) setError(getErrorMessage(err, 'Could not load website requests.'));
+      if (id === loadId.current) setError(getErrorMessage(err, 'Could not load requests.'));
     } finally {
       if (id === loadId.current) setLoading(false);
     }
@@ -126,20 +136,20 @@ export default function ConfirmedWebsiteRequests({ businessId, category, canMana
 
   return <Card className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-lg font-semibold">{isClinic ? 'Website requests' : 'Confirmed website requests'}</h2>
+      <h2 className="text-lg font-semibold">{isClinic ? 'Appointment requests' : 'Orders and reservations'}</h2>
       <Button variant="secondary" disabled={Boolean(busy || selected)} loading={loading} onClick={refresh}>Refresh</Button>
     </div>
     {!selected && <ErrorAlert message={error} />}
-    {loading ? <Spinner label="Loading website requests…" /> : <>
+    {loading ? <Spinner label="Loading requests…" /> : <>
       {!requests.length && !error && <p className="text-sm text-slate-500">
-        {isClinic ? 'No website requests yet.' : 'No confirmed website requests yet.'}
+        No requests yet.
       </p>}
       <ul className="divide-y divide-slate-200">
         {orderedRequests.map((request) => (
           <li key={request.id}>
             <button type="button" className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md px-3 py-3 text-left hover:bg-slate-50"
               onClick={() => { setError(''); setSelectedId(request.id); }}>
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className="block break-words text-sm font-medium text-slate-900">
                   {requestLabel(request)}{request.details.name && ` · ${request.details.name}`}
                 </span>
@@ -149,6 +159,7 @@ export default function ConfirmedWebsiteRequests({ businessId, category, canMana
                   </span>
                   : <time className="text-xs text-slate-500" dateTime={request.created_at}>{requestTime(request)}</time>}
               </span>
+              <ChannelBadge channel={request.channel} />
               <span className={`text-sm ${request.status === 'pending' ? 'font-medium text-amber-700' : 'text-slate-700'}`}>
                 {statusLabels[request.status]}
               </span>
@@ -157,17 +168,18 @@ export default function ConfirmedWebsiteRequests({ businessId, category, canMana
         ))}
       </ul>
     </>}
-    {selected && <Modal title={confirming ? 'Delete this website request?' : requestLabel(selected)}
+    {selected && <Modal title={confirming ? 'Delete this request?' : requestLabel(selected)}
       locked={Boolean(busy)} onClose={closeRequest}>
       <div className="space-y-4">
         {confirming ? (
           <p className="text-sm text-slate-600">{selected.kind === 'prepare_order'
-            ? 'This order will be removed from the confirmed requests list.'
+            ? 'This order will be removed from the agent requests list.'
             : pending ? 'This request will be deleted and the held time will become available again.'
               : 'This booking will be deleted and its capacity will become available again.'}</p>
         ) : (
           <div className="space-y-2 text-sm">
             <p className="font-medium text-slate-900">{statusLabels[selected.status]}</p>
+            <ChannelBadge channel={selected.channel} />
             <RequestDetails kind={selected.kind} details={selected.details} />
             <p className="break-words text-xs text-slate-500">
               <time dateTime={selected.created_at}>{requestTime(selected)}</time> · {selected.id}

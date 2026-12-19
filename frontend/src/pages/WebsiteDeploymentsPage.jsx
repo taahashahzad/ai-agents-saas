@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import Button from '../components/Button';
 import Card from '../components/Card';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -10,10 +10,6 @@ import Notice from '../components/Notice';
 import Select from '../components/Select';
 import Spinner from '../components/Spinner';
 import Textarea from '../components/Textarea';
-import RestaurantOperations from '../components/agents/RestaurantOperations';
-import ClinicOperations from '../components/agents/ClinicOperations';
-import ConfirmedWebsiteRequests from '../components/agents/ConfirmedWebsiteRequests';
-import WhatsAppIntegration from '../components/agents/WhatsAppIntegration';
 import { useBusiness } from '../hooks/useBusiness';
 import { listAgents } from '../services/agentService';
 import {
@@ -46,11 +42,6 @@ const TABS = [
   { id: 'install', label: 'Install' },
 ];
 
-const OPERATIONS = {
-  restaurant: { label: 'Restaurant operations', Component: RestaurantOperations },
-  clinic: { label: 'Clinic operations', Component: ClinicOperations },
-};
-
 function fromDeployment(item) {
   return {
     agent_id: item.agent_id,
@@ -69,15 +60,18 @@ function fromDeployment(item) {
 }
 
 export default function WebsiteDeploymentsPage() {
+  const [params] = useSearchParams();
+  const tab = params.get('tab');
+  if (tab === 'whatsapp') return <Navigate replace to="/whatsapp" />;
+  if (tab === 'operations') return <Navigate replace to="/business-operations" />;
+  if (tab === 'requests') return <Navigate replace to={`/agent-requests?${params}`} />;
+  return <WebsiteDeployments />;
+}
+
+function WebsiteDeployments() {
   const { activeBusiness, activeBusinessId, permissions, loading: businessLoading } = useBusiness();
   const [params, setParams] = useSearchParams();
-  const operations = permissions.manageAgents ? OPERATIONS[activeBusiness?.business_type] : null;
-  const Operations = operations?.Component;
-  const isClinic = activeBusiness?.business_type === 'clinic';
-  const tabs = operations ? [...TABS, { id: 'operations', label: operations.label },
-    { id: 'requests', label: isClinic ? 'Website requests' : 'Confirmed website requests' }] : [...TABS];
-  if (permissions.manageAgents) tabs.push({ id: 'whatsapp', label: 'WhatsApp' });
-  const tab = tabs.some((item) => item.id === params.get('tab')) ? params.get('tab') : 'deployments';
+  const tab = TABS.some((item) => item.id === params.get('tab')) ? params.get('tab') : 'deployments';
   const [agents, setAgents] = useState([]);
   const [deployments, setDeployments] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -259,7 +253,7 @@ export default function WebsiteDeploymentsPage() {
 
       <div className="border-b border-slate-200">
         <nav className="-mb-px flex gap-6 overflow-x-auto" role="tablist" aria-label="Website chatbot sections">
-          {tabs.map((item) => (
+          {TABS.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -435,18 +429,6 @@ export default function WebsiteDeploymentsPage() {
             )}
           </div>
         </>
-      )}
-      {tab === 'operations' && Operations && (
-        <Operations key={activeBusinessId} businessId={activeBusinessId} canManage={canManage}
-          onReviewRequest={(request) => setParams({ tab: 'requests', request })} />
-      )}
-      {tab === 'requests' && operations && (
-        <ConfirmedWebsiteRequests key={activeBusinessId} businessId={activeBusinessId}
-          category={activeBusiness.business_type} canManage={canManage} initialRequestId={params.get('request')}
-          onCloseRequest={() => { if (params.has('request')) selectTab('requests'); }} />
-      )}
-      {tab === 'whatsapp' && permissions.manageAgents && (
-        <WhatsAppIntegration key={activeBusinessId} businessId={activeBusinessId} agents={agents} canManage={canManage} />
       )}
       <ConfirmDialog
         open={confirmDelete}

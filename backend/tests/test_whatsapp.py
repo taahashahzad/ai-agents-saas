@@ -203,3 +203,4 @@ def test_whatsapp_can_confirm_an_order_using_the_shared_checkout(client, make_bu
     assert "Pickup order placed" in provider.sent[-1][2]
     result = client.get(operations_url(business) + "/actions", headers=bearer("alice")).json()
     assert len(result) == 1 and result[0]["details"]["total_minor"] == 450
+    assert result[0]["channel"] == "whatsapp"

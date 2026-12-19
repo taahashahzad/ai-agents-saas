@@ -18,6 +18,9 @@ import InvitationsPage from './pages/InvitationsPage';
 import ProfilePage from './pages/ProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
 import AgentManagementPage from './pages/AgentManagementPage';
+import WhatsAppPage from './pages/WhatsAppPage';
+import AgentRequestsPage from './pages/AgentRequestsPage';
+import BusinessOperationsPage from './pages/BusinessOperationsPage';
 import WebsiteDeploymentsPage from './pages/WebsiteDeploymentsPage';
 
 const LandingPage = lazy(() => import('./pages/LandingPage'));
@@ -83,6 +86,9 @@ export default function App() {
           <Route path="/knowledge" element={<KnowledgeBasePage />} />
           <Route path="/agents" element={<AgentManagementPage />} />
           <Route path="/website-deployments" element={<WebsiteDeploymentsPage />} />
+          <Route path="/whatsapp" element={<WhatsAppPage />} />
+          <Route path="/business-operations" element={<BusinessOperationsPage />} />
+          <Route path="/agent-requests" element={<AgentRequestsPage />} />
           <Route path="/team" element={<TeamPage />} />
           <Route path="/invitations" element={<InvitationsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
