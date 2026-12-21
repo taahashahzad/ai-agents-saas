@@ -15,6 +15,7 @@ import BusinessDetailsPage from './pages/BusinessDetailsPage';
 import KnowledgeBasePage from './pages/KnowledgeBasePage';
 import TeamPage from './pages/TeamPage';
 import InvitationsPage from './pages/InvitationsPage';
+import BillingPage from './pages/BillingPage';
 import ProfilePage from './pages/ProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
 import AgentManagementPage from './pages/AgentManagementPage';
@@ -91,6 +92,7 @@ export default function App() {
           <Route path="/agent-requests" element={<AgentRequestsPage />} />
           <Route path="/team" element={<TeamPage />} />
           <Route path="/invitations" element={<InvitationsPage />} />
+          <Route path="/billing" element={<BillingPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>
       </Route>

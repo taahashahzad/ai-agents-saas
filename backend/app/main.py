@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import admin, agents, businesses, conversations, documents, health, invitations, knowledge, members, public_widget, rag, users, website_deployments, whatsapp
 from app.core.config import Settings, get_settings
+from app.api.routes import billing
 from app.core.errors import register_exception_handlers
 from app.core.limits import UploadSizeLimitMiddleware, VoiceUploadLimitMiddleware
 from app.services.observability.middleware import TelemetryMiddleware
@@ -56,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(health.router)
+    app.include_router(billing.router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(businesses.router, prefix="/api/v1")
     app.include_router(members.router, prefix="/api/v1")

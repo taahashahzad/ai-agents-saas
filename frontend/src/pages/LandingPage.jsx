@@ -1,8 +1,9 @@
+import PlanPicker from '../components/PlanPicker';
 ﻿import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandMark, Icon } from '../components/landing/LandingIcons';
 import { ConversationDemo, KnowledgePreview, ProductShowcase } from '../components/landing/ProductPreviews';
-import { features, industries, navigation, plans, questions, steps } from '../components/landing/landingContent';
+import { features, industries, navigation, questions, steps } from '../components/landing/landingContent';
 import './landing.css';
 
 function Brand() {
@@ -240,12 +241,8 @@ export default function LandingPage() {
         <section id="pricing" className="lp-section lp-pricing">
           <div className="lp-container">
             <SectionHeading label="Pricing" title="Plans and pricing"
-              description="Explore the planned tiers. Pricing and plan details are coming soon." centered />
-            <div className="lp-plans">
-              {plans.map(({ name, description }) => (
-                <article key={name}><h3>{name}</h3><p>{description}</p></article>
-              ))}
-            </div>
+              description="Compare monthly limits across your businesses. Paid plans are currently in sandbox testing." centered />
+            <PlanPicker />
             <div className="lp-pricing-action"><GetStarted /></div>
           </div>
         </section>

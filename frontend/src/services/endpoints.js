@@ -10,6 +10,7 @@ const API_PREFIX = '/api/v1';
 const enc = encodeURIComponent;
 
 export const ENDPOINTS = {
+  billing: API_PREFIX + '/billing',
   // Current user
   syncUser: `${API_PREFIX}/users/me`, // POST
   getUser: `${API_PREFIX}/users/me`, // GET

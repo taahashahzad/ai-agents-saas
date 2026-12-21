@@ -1,0 +1,90 @@
+{
+  "free": {
+    "prices": {
+      "usd": [
+        0,
+        0
+      ],
+      "pkr": [
+        0,
+        0
+      ]
+    },
+    "limits": {
+      "replies": 50,
+      "agents": 1,
+      "businesses": 1,
+      "members": 1,
+      "storage_mb": 5,
+      "websites": 1,
+      "whatsapp": 0,
+      "voice_minutes": 0
+    }
+  },
+  "starter": {
+    "prices": {
+      "usd": [
+        15,
+        150
+      ],
+      "pkr": [
+        2999,
+        29990
+      ]
+    },
+    "limits": {
+      "replies": 1000,
+      "agents": 2,
+      "businesses": 1,
+      "members": 2,
+      "storage_mb": 50,
+      "websites": 2,
+      "whatsapp": 1,
+      "voice_minutes": 30
+    }
+  },
+  "pro": {
+    "prices": {
+      "usd": [
+        39,
+        390
+      ],
+      "pkr": [
+        7999,
+        79990
+      ]
+    },
+    "limits": {
+      "replies": 5000,
+      "agents": 5,
+      "businesses": 3,
+      "members": 5,
+      "storage_mb": 250,
+      "websites": 5,
+      "whatsapp": 2,
+      "voice_minutes": 150
+    }
+  },
+  "business": {
+    "prices": {
+      "usd": [
+        99,
+        990
+      ],
+      "pkr": [
+        19999,
+        199990
+      ]
+    },
+    "limits": {
+      "replies": 15000,
+      "agents": 15,
+      "businesses": 10,
+      "members": 15,
+      "storage_mb": 1024,
+      "websites": 15,
+      "whatsapp": 5,
+      "voice_minutes": 500
+    }
+  }
+}

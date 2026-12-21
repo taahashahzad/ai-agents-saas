@@ -1,0 +1,124 @@
+# Frontend source scan
+
+Literal matches, including repeated rules and conditional branches. Counts indicate review areas, not confirmed defects.
+
+- frontend/index.html 12 
+- frontend/postcss.config.js 6 
+- frontend/tailwind.config.js 12 
+- frontend/vite.config.js 16 
+- frontend/widget.html 12 
+- frontend/public/widget.js 159 shadow (2), prefers-reduced-motion (1)
+- frontend/src/api.js 48 
+- frontend/src/App.jsx 101 
+- frontend/src/entry.js 9 
+- frontend/src/firebase.js 17 
+- frontend/src/index.css 13 
+- frontend/src/main.jsx 19 
+- frontend/src/components/AccessDenied.jsx 29 rounded-full (1)
+- frontend/src/components/ActionMenu.jsx 93 shadow (1), focus:outline-none (1)
+- frontend/src/components/BusinessCard.jsx 53 shadow (1), rounded-full (1), text-xs (2), focus:outline-none (1)
+- frontend/src/components/BusinessForm.jsx 90 
+- frontend/src/components/BusinessSwitcher.jsx 114 shadow (2), uppercase (1), text-xs (1), animate-pulse (1), focus:outline-none (1)
+- frontend/src/components/Button.jsx 31 shadow (1), rounded-full (1)
+- frontend/src/components/Card.jsx 9 shadow (1)
+- frontend/src/components/ConfirmDialog.jsx 33 shadow (1)
+- frontend/src/components/EmptyState.jsx 18 rounded-full (1)
+- frontend/src/components/ErrorAlert.jsx 20 
+- frontend/src/components/Input.jsx 22 shadow (1), text-xs (1)
+- frontend/src/components/InviteModal.jsx 95 shadow (1)
+- frontend/src/components/Modal.jsx 61 shadow (1)
+- frontend/src/components/Notice.jsx 27 
+- frontend/src/components/RoleBadge.jsx 35 rounded-full (1), text-xs (1)
+- frontend/src/components/Select.jsx 29 shadow (1), text-xs (1)
+- frontend/src/components/Sidebar.jsx 89 rounded-full (1), text-xs (1), font-bold (1)
+- frontend/src/components/Skeleton.jsx 40 shadow (2), rounded-full (2), animate-pulse (1)
+- frontend/src/components/Spinner.jsx 16 rounded-full (1)
+- frontend/src/components/StatCard.jsx 11 text-xs (1)
+- frontend/src/components/Textarea.jsx 23 shadow (1), text-xs (1)
+- frontend/src/components/Topbar.jsx 72 rounded-full (1), text-xs (2)
+- frontend/src/components/agents/AgentConfigModal.jsx 430 uppercase (1), text-xs (9), focus:outline-none (1)
+- frontend/src/components/agents/AgentPlayground.jsx 232 shadow (3), rounded-full (1), text-xs (4), min-w-\[ (1)
+- frontend/src/components/agents/AgentRequests.jsx 286 rounded-full (1), text-xs (7)
+- frontend/src/components/agents/BookingSettingsFields.jsx 104 text-xs (3)
+- frontend/src/components/agents/BookingTimesDialog.jsx 29 
+- frontend/src/components/agents/ClinicOperations.jsx 207 
+- frontend/src/components/agents/ClinicScheduleDialog.jsx 126 text-xs (1), overflow-x-auto (1)
+- frontend/src/components/agents/DoctorHoursFields.jsx 37 
+- frontend/src/components/agents/OperationsListDialog.jsx 116 text-xs (1)
+- frontend/src/components/agents/RequestTools.jsx 99 text-xs (3)
+- frontend/src/components/agents/RestaurantCatalog.jsx 39 
+- frontend/src/components/agents/RestaurantCatalogFields.jsx 117 
+- frontend/src/components/agents/RestaurantOperations.jsx 151 text-xs (1)
+- frontend/src/components/agents/WhatsAppIntegration.jsx 122 
+- frontend/src/components/knowledge/BusinessInfoTab.jsx 321 rounded-full (2), text-xs (8)
+- frontend/src/components/knowledge/DocumentDetailsModal.jsx 89 
+- frontend/src/components/knowledge/DocumentsTab.jsx 389 
+- frontend/src/components/knowledge/DocumentStatusBadge.jsx 16 rounded-full (2), text-xs (1)
+- frontend/src/components/knowledge/DocumentTable.jsx 134 uppercase (3), rounded-full (1), text-xs (4), overflow-x-auto (1), font-bold (1)
+- frontend/src/components/knowledge/EntryFormModal.jsx 166 rounded-full (1), text-xs (2)
+- frontend/src/components/knowledge/EntryViewModal.jsx 35 rounded-full (1), text-xs (2)
+- frontend/src/components/knowledge/RagPlayground.jsx 132 shadow (1), uppercase (2), text-xs (4), focus:outline-none (1), aria-live (1)
+- frontend/src/components/knowledge/UploadDropzone.jsx 66 rounded-full (2), text-xs (1), focus:outline-none (1)
+- frontend/src/components/knowledge/UploadQueue.jsx 57 shadow (1), rounded-full (2), text-xs (3), transition-all (1)
+- frontend/src/components/landing/landingContent.js 72 
+- frontend/src/components/landing/LandingIcons.jsx 43 
+- frontend/src/components/landing/ProductPreviews.jsx 127 aria-live (2)
+- frontend/src/context/AuthContext.jsx 77 
+- frontend/src/context/BusinessContext.jsx 149 
+- frontend/src/hooks/useAuth.js 8 
+- frontend/src/hooks/useBusiness.js 8 
+- frontend/src/hooks/useBusinesses.js 28 
+- frontend/src/layouts/AuthLayout.jsx 17 shadow (1), font-bold (1)
+- frontend/src/layouts/DashboardLayout.jsx 22 
+- frontend/src/pages/AgentManagementPage.jsx 377 shadow (1), rounded-full (2), text-xs (7), overflow-x-auto (1)
+- frontend/src/pages/AgentRequestsPage.jsx 27 
+- frontend/src/pages/BusinessDetailsPage.jsx 216 uppercase (1), text-xs (2)
+- frontend/src/pages/BusinessOperationsPage.jsx 35 
+- frontend/src/pages/CreateBusinessPage.jsx 45 
+- frontend/src/pages/DashboardPage.jsx 135 text-xs (2)
+- frontend/src/pages/InvitationsPage.jsx 169 text-xs (2)
+- frontend/src/pages/KnowledgeBasePage.jsx 117 shadow (1)
+- frontend/src/pages/landing.css 279 gradient (9), shadow (14), prefers-reduced-motion (1)
+- frontend/src/pages/LandingPage.jsx 279 aria-live (1)
+- frontend/src/pages/LoginPage.jsx 92 
+- frontend/src/pages/NotFoundPage.jsx 17 
+- frontend/src/pages/ProfilePage.jsx 107 uppercase (1), text-xs (3)
+- frontend/src/pages/PublicWidgetPage.jsx 444 
+- frontend/src/pages/RegisterPage.jsx 129 
+- frontend/src/pages/TeamPage.jsx 321 uppercase (2), text-xs (6), overflow-x-auto (2)
+- frontend/src/pages/WebsiteDeploymentsPage.jsx 444 shadow (1), rounded-full (2), text-xs (4), overflow-x-auto (2)
+- frontend/src/pages/WhatsAppPage.jsx 46 
+- frontend/src/pages/admin/admin.css 113 gradient (1), shadow (3)
+- frontend/src/pages/admin/AdminAnalytics.jsx 175 
+- frontend/src/pages/admin/adminApi.js 44 
+- frontend/src/pages/admin/AdminBusinesses.jsx 147 
+- frontend/src/pages/admin/AdminFilters.jsx 44 
+- frontend/src/pages/admin/AdminLayout.jsx 115 
+- frontend/src/pages/admin/AdminOperations.jsx 162 
+- frontend/src/pages/admin/AdminOverview.jsx 91 
+- frontend/src/pages/admin/AdminRequests.jsx 158 
+- frontend/src/pages/admin/AdminUI.jsx 134 
+- frontend/src/routes/PlatformAdminRoute.jsx 16 
+- frontend/src/routes/ProtectedRoute.jsx 12 
+- frontend/src/routes/PublicOnlyRoute.jsx 11 
+- frontend/src/services/agentService.js 48 
+- frontend/src/services/businessService.js 43 
+- frontend/src/services/documentService.js 100 
+- frontend/src/services/endpoints.js 79 
+- frontend/src/services/knowledgeService.js 51 
+- frontend/src/services/memberService.js 84 
+- frontend/src/services/userService.js 14 
+- frontend/src/services/websiteDeploymentService.js 71 
+- frontend/src/utils/constants.js 18 
+- frontend/src/utils/errors.js 102 
+- frontend/src/utils/knowledge.js 106 animate-pulse (1)
+- frontend/src/utils/permissions.js 105 
+- frontend/src/utils/validators.js 40 
+- frontend/src/widget/api.js 67 
+- frontend/src/widget/main.jsx 5 
+- frontend/src/widget/MessageMarkdown.jsx 99 
+- frontend/src/widget/recording.js 90 
+- frontend/src/widget/VoiceMessage.jsx 80 
+- frontend/src/widget/widget.css 153 gradient (1), shadow (5), prefers-reduced-motion (1)
+- frontend/tests/operations.test.js 44 
+- frontend/tests/recording.test.js 55 

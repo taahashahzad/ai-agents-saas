@@ -148,11 +148,6 @@
 .lp-mock-actions p { margin: .85rem 0; color: var(--lp-muted); }
 
 .lp-pricing { background: #fafbfb; border-block: 1px solid #f2f6f6; }
-.lp-plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: .85rem; width: min(100%, 60rem); margin: 2rem auto 0; }
-.lp-plans article { padding: 1.2rem 1.4rem; border: 1px solid #e5eeed; border-radius: .85rem; background: #fff; }
-.lp-plans article:nth-child(2) { border-color: #c2d5d4; box-shadow: inset 0 3px #006b63; }
-.lp-plans h3 { font-size: 1.35rem; }
-.lp-plans p { color: var(--lp-muted); margin-top: .45rem; }
 .lp-pricing-action { margin-top: 1.4rem; text-align: center; }
 
 .lp-faq-layout { display: grid; grid-template-columns: .64fr 1fr; align-items: start; gap: clamp(1.5rem, 5vw, 5rem); }
@@ -245,7 +240,6 @@
   .lp-workspace-preview { min-height: 20rem; }
   .lp-preview-body { padding: .55rem; }
   .lp-chat-compact .lp-chat-messages .lp-action-result { margin-inline: 0; }
-  .lp-plans { grid-template-columns: 1fr; }
   .lp-cta { display: grid; }
 }
 
