@@ -11,3 +11,28 @@ body,
 body {
   @apply bg-slate-50 font-sans text-slate-800 antialiased;
 }
+
+@layer base {
+  body { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid #00746a; outline-offset: 3px; }
+  :where(button, a, input, select, textarea) {
+    transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+  }
+  :where(input, textarea)::placeholder { color: #617377; }
+}
+.workspace { height: 100dvh; }
+.workspace main h1 { font-size: clamp(1.5rem, 2vw, 2rem); line-height: 1.2; letter-spacing: -.025em; }
+.workspace :is(h1,h2,h3,dd) { overflow-wrap: anywhere; }
+.workspace .uppercase { text-transform: none; letter-spacing: normal; }
+.workspace th { background: #f7f9f9; color: #43585b; font-weight: 500; }
+.workspace :is(td,th) { padding-block: 12px; }
+.workspace tbody tr:is(:hover,:focus-within) { background: #f2f8f7; }
+.workspace nav a[aria-current=page] { box-shadow: inset 3px 0 #006b63; }
+.workspace :is(input,textarea,select):focus-visible { outline: 2px solid #00746a; outline-offset: 1px; }
+@media (max-width: 639px) {
+  .workspace nav a { min-height: 44px; }
+  input, textarea, select { font-size: 1rem !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}

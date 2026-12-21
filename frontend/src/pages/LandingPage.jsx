@@ -10,13 +10,13 @@ function Brand() {
 }
 
 function GetStarted({ className = '' }) {
-  return <Link className={`lp-button lp-button-primary ${className}`} to="/register">Get Started</Link>;
+  return <Link className={`lp-button lp-button-primary ${className}`} to="/register">Get started</Link>;
 }
 
 function SectionHeading({ label, title, description, centered = false }) {
   return (
     <header className={`lp-section-heading ${centered ? 'lp-centered' : ''}`}>
-      <span className="lp-eyebrow"><Icon name="sparkle" size={15} /> {label}</span>
+      <span className="lp-eyebrow">{label}</span>
       <h2>{title}</h2>
       {description && <p>{description}</p>}
     </header>
@@ -48,7 +48,7 @@ function Navigation() {
           <div className="lp-nav-links">
             {navigation.map(([label, href]) => <a key={label} href={href}>{label}</a>)}
           </div>
-          <div className="lp-nav-actions"><Link to="/login">Login</Link><GetStarted /></div>
+          <div className="lp-nav-actions"><Link to="/login">Sign in</Link><GetStarted /></div>
         </nav>
       </div>
     </header>
@@ -60,21 +60,15 @@ function Hero() {
     <div className="lp-hero-band">
       <section className="lp-container lp-hero" aria-labelledby="lp-title">
         <div className="lp-hero-copy">
-          <span className="lp-eyebrow"><Icon name="sparkle" size={15} /> AI agents for your business</span>
-          <h1 id="lp-title">Your Business Deserves <em>More Than a Chatbot.</em></h1>
-          <p>Create intelligent AI agents that understand your business, answer customer questions, and take action — all from one platform.</p>
+          <span className="lp-eyebrow">Website chat and WhatsApp</span>
+          <h1 id="lp-title">From customer questions to confirmed bookings</h1>
+          <p>Give your agent your menu, hours and policies. It can answer questions and take reservations while your team serves customers.</p>
           <div className="lp-hero-actions">
             <GetStarted />
-            <a className="lp-button lp-button-outline" href="#product"><Icon name="play" size={16} /> Explore Platform</a>
+            <a className="lp-button lp-button-outline" href="#product"><Icon name="play" size={16} /> Explore features</a>
           </div>
         </div>
         <div className="lp-hero-art">
-          <div className="lp-orbit" aria-hidden="true" />
-          <div className="lp-hero-tools" aria-hidden="true">
-            <span><Icon name="globe" size={19} /> Website chat</span>
-            <span><Icon name="book" size={19} /> Business knowledge</span>
-            <span><Icon name="bolt" size={19} /> Agent actions</span>
-          </div>
           <ConversationDemo />
         </div>
       </section>
@@ -95,7 +89,7 @@ function Features() {
   return (
     <section id="features" className="lp-section lp-features">
       <div className="lp-container lp-feature-layout">
-        <SectionHeading label="Platform features" title="Everything you need to build a smarter agent."
+        <SectionHeading label="Platform features" title="What your agent can do"
           description="Give your agent the knowledge, context, and tools to handle real customer requests." />
         <div className="lp-feature-content">
           <article className="lp-feature-lead">
@@ -138,7 +132,7 @@ function Industries() {
     <section id="solutions" className="lp-section lp-industries">
       <div className="lp-container">
         <div className="lp-industry-intro">
-          <SectionHeading label="Industry solutions" title="Fits the way you work."
+          <SectionHeading label="Industry solutions" title="Agents for your industry"
             description="Build an assistant around the questions and tasks your customers bring you every day." />
           <GetStarted />
         </div>
@@ -229,7 +223,7 @@ export default function LandingPage() {
         <Hero />
         <section id="how-it-works" className="lp-section lp-how">
           <div className="lp-container">
-            <SectionHeading label="How it works" title="From business knowledge to live agent." centered />
+            <SectionHeading label="How it works" title="From business knowledge to live agent" centered />
             <ol className="lp-steps">
               {steps.map(({ icon, title, description }, index) => (
                 <li key={title}>
@@ -245,7 +239,7 @@ export default function LandingPage() {
         <ProductShowcase />
         <section id="pricing" className="lp-section lp-pricing">
           <div className="lp-container">
-            <SectionHeading label="Pricing" title="A plan for every stage."
+            <SectionHeading label="Pricing" title="Plans and pricing"
               description="Explore the planned tiers. Pricing and plan details are coming soon." centered />
             <div className="lp-plans">
               {plans.map(({ name, description }) => (
@@ -257,7 +251,7 @@ export default function LandingPage() {
         </section>
         <section id="faq" className="lp-section lp-faq">
           <div className="lp-container lp-faq-layout">
-            <SectionHeading label="Resources" title="Frequently asked questions." />
+            <SectionHeading label="Resources" title="Frequently asked questions" />
             <div className="lp-questions">
               {questions.map(([question, answer]) => (
                 <details key={question}>
@@ -269,7 +263,7 @@ export default function LandingPage() {
           </div>
         </section>
         <section className="lp-container lp-cta">
-          <div><h2>Let Your Business Work Smarter.</h2><p>Build your first AI agent and transform the way your business serves customers.</p></div>
+          <div><h2>Create your first agent</h2><p>Connect your business knowledge and choose where customers can reach you.</p></div>
           <GetStarted />
         </section>
       </main>

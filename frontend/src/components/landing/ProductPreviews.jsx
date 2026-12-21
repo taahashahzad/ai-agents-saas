@@ -96,7 +96,7 @@ export function ProductShowcase() {
       <div className="lp-container">
         <header className="lp-section-heading lp-centered">
           <span className="lp-eyebrow"><Icon name="sparkle" size={15} /> Product walkthrough</span>
-          <h2>Meet your agent workspace.</h2>
+          <h2>Your agent workspace</h2>
           <p>See how knowledge, configuration, and conversations come together.</p>
         </header>
         <div className="lp-workspace">

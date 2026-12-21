@@ -1,3 +1,5 @@
+import useDrawer from '../hooks/useDrawer';
+import { BrandMark } from './landing/LandingIcons';
 import { NavLink } from 'react-router-dom';
 import { useBusiness } from '../hooks/useBusiness';
 import BusinessSwitcher from './BusinessSwitcher';
@@ -18,22 +20,23 @@ const ICONS = {
 };
 
 export default function Sidebar({ open, onClose }) {
+  const drawer = useDrawer('(max-width: 1023px)', open, onClose);
   const { activeBusiness, permissions, pendingInvitationCount } = useBusiness();
 
   // UX only: hides links the role can't use. The backend enforces access.
   const hasOperations = permissions.manageAgents && ['restaurant', 'clinic'].includes(activeBusiness?.business_type);
   const items = [
     { to: '/', label: 'Dashboard', icon: ICONS.dashboard },
-    { to: '/knowledge', label: 'Knowledge Base', icon: ICONS.book },
-    permissions.manageAgents && { to: '/agents', label: 'AI Agents', icon: ICONS.agents },
-    permissions.manageAgents && { to: '/website-deployments', label: 'Website Chatbot', icon: ICONS.widget },
+    { to: '/knowledge', label: 'Knowledge base', icon: ICONS.book },
+    permissions.manageAgents && { to: '/agents', label: 'AI agents', icon: ICONS.agents },
+    permissions.manageAgents && { to: '/website-deployments', label: 'Website chatbot', icon: ICONS.widget },
     permissions.manageAgents && { to: '/whatsapp', label: 'WhatsApp', icon: ICONS.whatsapp },
-    hasOperations && { to: '/agent-requests', label: 'Agent Requests', icon: ICONS.inbox },
-    hasOperations && { to: '/business-operations', label: 'Business Operations', icon: ICONS.operations },
+    hasOperations && { to: '/agent-requests', label: 'Agent requests', icon: ICONS.inbox },
+    hasOperations && { to: '/business-operations', label: 'Business operations', icon: ICONS.operations },
     permissions.viewTeam && { to: '/team', label: 'Team', icon: ICONS.team },
     { to: '/invitations', label: 'Invitations', icon: ICONS.mail, badge: pendingInvitationCount },
     { to: '/profile', label: 'Profile', icon: ICONS.user },
-    { to: '/businesses/new', label: 'Create Business', icon: ICONS.plus },
+    { to: '/businesses/new', label: 'Create business', icon: ICONS.plus },
   ].filter(Boolean);
 
   return (
@@ -42,21 +45,20 @@ export default function Sidebar({ open, onClose }) {
       {open && (
         <div className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={onClose} />
       )}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 ${
-          open ? 'translate-x-0' : '-translate-x-full'
+      <aside ref={drawer} tabIndex={-1} aria-label="Workspace navigation"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 max-w-[88vw] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 ${
+          open ? 'translate-x-0' : 'invisible -translate-x-full lg:visible'
         }`}
       >
         <div className="flex h-16 items-center gap-2 border-b border-slate-200 px-6">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
-            AI
-          </div>
-          <span className="text-base font-semibold text-slate-900">Agent Platform</span>
+          <span className="text-indigo-600"><BrandMark /></span>
+          <span className="text-xl font-semibold tracking-tight text-slate-900">Agentify</span>
+          <button type="button" onClick={onClose} className="ml-auto p-2 text-sm lg:hidden">Close</button>
         </div>
 
         <BusinessSwitcher onNavigate={onClose} />
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
+        <nav aria-label="Workspace" className="flex-1 space-y-1 overflow-y-auto p-4">
           {items.map((item) => (
             <NavLink
               key={item.to}
@@ -64,14 +66,14 @@ export default function Sidebar({ open, onClose }) {
               end
               onClick={onClose}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   isActive
                     ? 'bg-indigo-50 text-indigo-700'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`
               }
             >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5">
+              <svg className="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5">
                 <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
               </svg>
               <span className="flex-1">{item.label}</span>

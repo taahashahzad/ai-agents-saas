@@ -5,7 +5,7 @@ export default function ErrorAlert({ message, onRetry, className = '' }) {
       role="alert"
       className={`flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ${className}`}
     >
-      <span>{message}</span>
+      <span className="min-w-0 break-words">{message}</span>
       {onRetry && (
         <button
           type="button"

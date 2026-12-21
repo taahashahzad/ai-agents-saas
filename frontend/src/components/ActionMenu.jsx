@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-const ITEM_HEIGHT = 38;
+const ITEM_HEIGHT = 40;
 
 /**
  * "..." actions dropdown. The menu uses fixed positioning (computed from the
@@ -15,11 +15,25 @@ export default function ActionMenu({ items, label = 'Actions', disabled = false 
 
   useEffect(() => {
     if (!pos) return undefined;
+    menuRef.current?.querySelector('button:enabled')?.focus({ preventScroll: true });
     const close = () => setPos(null);
     const onDown = (e) => {
       if (!menuRef.current?.contains(e.target) && !buttonRef.current?.contains(e.target)) close();
     };
-    const onKey = (e) => e.key === 'Escape' && close();
+    const onKey = (e) => {
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        const items = [...menuRef.current.querySelectorAll('button:enabled')];
+        if (!items.length) return;
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const next = (items.indexOf(document.activeElement) + step + items.length) % items.length;
+        items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : next].focus();
+      }
+      if (e.key === 'Escape') {
+        close();
+        buttonRef.current?.focus();
+      }
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
@@ -41,7 +55,7 @@ export default function ActionMenu({ items, label = 'Actions', disabled = false 
     const opensUp = rect.bottom + height + 8 > window.innerHeight;
     setPos({
       top: opensUp ? Math.max(8, rect.top - height - 4) : rect.bottom + 4,
-      right: Math.max(8, window.innerWidth - rect.right),
+      right: Math.max(8, Math.min(window.innerWidth - 216, window.innerWidth - rect.right)),
     });
   };
 
@@ -55,7 +69,7 @@ export default function ActionMenu({ items, label = 'Actions', disabled = false 
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={Boolean(pos)}
-        className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+        className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
           <path d="M10 6a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3z" />
@@ -65,6 +79,9 @@ export default function ActionMenu({ items, label = 'Actions', disabled = false 
         <div
           ref={menuRef}
           role="menu"
+          onBlur={event => {
+            if (event.relatedTarget && event.relatedTarget !== buttonRef.current && !event.currentTarget.contains(event.relatedTarget)) setPos(null);
+          }}
           style={{ position: 'fixed', top: pos.top, right: pos.right }}
           className="z-50 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
         >
@@ -76,6 +93,7 @@ export default function ActionMenu({ items, label = 'Actions', disabled = false 
               disabled={item.disabled}
               onClick={() => {
                 setPos(null);
+                buttonRef.current?.focus({ preventScroll: true });
                 item.onClick();
               }}
               style={{ height: ITEM_HEIGHT }}

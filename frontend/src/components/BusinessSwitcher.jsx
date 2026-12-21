@@ -56,7 +56,7 @@ export default function BusinessSwitcher({ onNavigate }) {
 
   return (
     <div ref={ref} className="relative mx-4 mt-4">
-      <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <p className="mb-1.5 px-1 text-xs font-medium text-slate-400">
         Active business
       </p>
       <button
@@ -64,7 +64,7 @@ export default function BusinessSwitcher({ onNavigate }) {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left shadow-sm transition hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left transition-colors hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-slate-900">

@@ -1,3 +1,4 @@
+import { Icon } from '../components/landing/LandingIcons';
 import { useEffect, useRef, useState } from 'react';
 import { startSession, streamMessage, transcribeVoice } from '../widget/api';
 import MessageMarkdown from '../widget/MessageMarkdown';
@@ -26,7 +27,7 @@ function Avatar({ url, className = '' }) {
     <span className={`avatar ${className}`} aria-hidden="true">
       {url && !failed
         ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-        : '✦'}
+        : <Icon name="chat" size={18} />}
     </span>
   );
 }
@@ -339,7 +340,7 @@ export default function PublicWidgetPage() {
     }
   }
 
-  const color = config?.primary_color || '#4F46E5';
+  const color = config?.primary_color || '#006B63';
   const secondary = config?.secondary_color || '#0F766E';
   const connected = !!session && !expired;
   const title = config?.title || 'Website chat';
@@ -365,9 +366,9 @@ export default function PublicWidgetPage() {
           </p>
         </div>
         <button type="button" className="icon-button" aria-label="Start a new chat" title="New chat"
-          disabled={sending || loading || !session} onClick={reset}>↻</button>
+          disabled={sending || loading || !session} onClick={reset}><Icon name="reset" size={18} /></button>
         <button ref={closeControl} type="button" className="icon-button" aria-label="Close chat"
-          title="Close chat" onClick={close}>×</button>
+          title="Close chat" onClick={close}><Icon name="close" size={18} /></button>
       </header>
 
       <section ref={panel} className="transcript" aria-label="Conversation" tabIndex={0}
@@ -403,7 +404,7 @@ export default function PublicWidgetPage() {
               confirmationId: retry.confirmationId, choiceId: retry.choiceId, previous: retry,
               clip: retry.clip, voiceStarted: retry.voiceStarted,
             })}>Retry</button>}
-            {(!session || expired) && <button type="button" onClick={reset}>{expired ? 'New chat' : 'Try again'}</button>}
+            {deployment && window.parent !== window && (!session || expired) && <button type="button" onClick={reset}>{expired ? 'New chat' : 'Try again'}</button>}
           </div>
         )}
       </section>
@@ -436,7 +437,7 @@ export default function PublicWidgetPage() {
             <MicrophoneIcon />
           </button>}
           <button type="submit" className="primary send" aria-label="Send message" title="Send message"
-            disabled={!connected || !value.trim() || sending}>↑</button>
+            disabled={!connected || !value.trim() || sending}><Icon name="send" size={18} /></button>
         </div>}
       </form>
     </main>

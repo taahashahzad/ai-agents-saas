@@ -1,3 +1,5 @@
+import { BrandMark } from '../../components/landing/LandingIcons';
+import useDrawer from '../../hooks/useDrawer';
 ﻿import { useState } from 'react';
 import { Link, NavLink, Outlet, useOutletContext } from 'react-router-dom';
 import './admin.css';
@@ -49,6 +51,7 @@ export default function AdminLayout() {
   const [preset, setPreset] = useState('7');
   const [draft, setDraft] = useState(range);
   const [open, setOpen] = useState(false);
+  const drawer = useDrawer('(max-width: 57rem)', open, () => setOpen(false));
 
   function choosePreset(event) {
     const value = event.target.value;
@@ -65,11 +68,12 @@ export default function AdminLayout() {
   return (
     <div className="admin-shell">
       <a href="#platform-main" className="admin-skip">Skip to content</a>
-      <aside className={open ? 'admin-sidebar admin-sidebar-open' : 'admin-sidebar'}>
+      <aside ref={drawer} tabIndex={-1} aria-label="Platform navigation" className={open ? 'admin-sidebar admin-sidebar-open' : 'admin-sidebar'}>
         <Link className="admin-brand" to="/admin" onClick={() => setOpen(false)}>
-          <span><AdminIcon name="activity" size={22} /></span>
+          <span><BrandMark /></span>
           <div><strong>Agentify</strong><small>Platform administration</small></div>
         </Link>
+        <button type="button" className="admin-mobile-menu" onClick={() => setOpen(false)}>Close navigation</button>
         <nav aria-label="Platform navigation">
           {links.map(([path, label, icon]) => (
             <NavLink key={path} end={!path} to={path ? '/admin/' + path : '/admin'} onClick={() => setOpen(false)}>

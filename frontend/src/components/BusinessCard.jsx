@@ -16,16 +16,16 @@ export default function BusinessCard({ business, active = false, isSystemAdmin =
   const role = effectiveRole(getBusinessRole(business), isSystemAdmin);
 
   return (
-    <Link to={`/businesses/${id}`} className="block focus:outline-none">
+    <Link to={`/businesses/${id}`} className="block min-w-0 rounded-xl">
       <Card
-        className={`h-full transition hover:border-indigo-300 hover:shadow-md ${
-          active ? 'border-indigo-400 ring-1 ring-indigo-200' : ''
+        className={`h-full transition-colors hover:border-indigo-400 ${
+          active ? 'border-indigo-400 bg-indigo-50/40' : ''
         }`}
       >
         <div className="flex items-start justify-between gap-3">
           <h3 className="truncate text-base font-semibold text-slate-900">{business.name}</h3>
           <span
-            className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${
               TYPE_STYLES[type] || 'bg-slate-100 text-slate-600'
             }`}
           >
@@ -35,10 +35,10 @@ export default function BusinessCard({ business, active = false, isSystemAdmin =
         <p className="mt-2 line-clamp-2 min-h-[2.5rem] text-sm text-slate-500">
           {business.description || 'No description provided.'}
         </p>
-        <div className="mt-4 flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <span>Created {formatDate(business.created_at || business.createdAt)}</span>
           <span className="flex items-center gap-1.5">
-            {active && <span className="font-medium text-indigo-600">Active</span>}
+            {active && <span className="font-medium text-indigo-600">Selected</span>}
             {archived && (
               <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-500">
                 Archived

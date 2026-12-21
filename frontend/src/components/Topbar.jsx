@@ -23,7 +23,7 @@ export default function Topbar({ onMenuClick }) {
   };
 
   return (
-    <header className="flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
       <button
         type="button"
         onClick={onMenuClick}
@@ -38,7 +38,7 @@ export default function Topbar({ onMenuClick }) {
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {activeBusiness && (
           <>
-            <span className="hidden text-xs text-slate-400 sm:inline">Viewing</span>
+            <span className="hidden text-xs text-slate-400 sm:inline">Business</span>
             <span className="truncate text-sm font-semibold text-slate-900">{activeBusiness.name}</span>
             <RoleBadge role={role} />
           </>
