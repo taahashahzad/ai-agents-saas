@@ -51,8 +51,8 @@ def normalize_domain(value: str) -> str:
         host = parsed.hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
         raise ValueError("Enter a valid domain name.") from exc
-    if host == "localhost" or re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host):
-        raise ValueError("Use a public website domain.")
+    if re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host):
+        raise ValueError("Use a website domain or localhost.")
     if len(host) > 253 or not all(
         re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
         for label in host.split(".")

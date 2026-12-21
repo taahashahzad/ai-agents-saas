@@ -153,7 +153,8 @@ export default function PublicWidgetPage() {
   useEffect(() => {
     const fromReferrer = referrerOrigin();
     function receive(event) {
-      if (event.source !== window.parent || !event.origin.startsWith('https://')
+      if (event.source !== window.parent
+        || !(event.origin.startsWith('https://') || /^http:\/\/localhost(:\d+)?$/.test(event.origin))
         || (fromReferrer && fromReferrer !== event.origin)) return;
       if (event.data?.type === 'widget-hidden') { cancelRecording(); return; }
       if (event.data?.type !== 'widget-open') return;

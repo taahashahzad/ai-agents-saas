@@ -43,7 +43,7 @@ def normalize_origin(origin: str) -> tuple[str, str]:
     try:
         parsed = urlsplit(origin)
         if (
-            parsed.scheme != "https"
+            parsed.scheme not in {"http", "https"}
             or not parsed.hostname
             or parsed.username
             or parsed.password
@@ -54,9 +54,12 @@ def normalize_origin(origin: str) -> tuple[str, str]:
             raise ValueError
         host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
         port = parsed.port
-        if port is not None and port != 443:
+        if host != "localhost" and (parsed.scheme != "https" or port not in {None, 443}):
             raise ValueError
         normalized = f"{parsed.scheme}://{host}"
+        default_port = 443 if parsed.scheme == "https" else 80
+        if port is not None and port != default_port:
+            normalized += f":{port}"
         return normalized, host
     except (UnicodeError, ValueError):
         raise ForbiddenError("This website is not allowed to use the chatbot.", code="widget_origin_denied")

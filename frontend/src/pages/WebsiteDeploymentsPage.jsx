@@ -344,12 +344,12 @@ function WebsiteDeployments() {
                     label="Allowed website domains (one per line)"
                     value={form.allowed_domains}
                     onChange={setField('allowed_domains')}
-                    placeholder={'example.com\nshop.example.com'}
+                    placeholder={'example.com\nlocalhost'}
                     rows={3}
                     required
                     disabled={!canManage || saving}
                   />
-                  <p className="-mt-2 text-xs text-slate-500">Enter host names only, without http(s), paths, or ports. Domains are matched exactly.</p>
+                  <p className="-mt-2 text-xs text-slate-500">Enter exact host names without a scheme, path, or port. Add <code>localhost</code> to test locally on any port.</p>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Input id="deployment-title" label="Chat title" value={form.widget_title} onChange={setField('widget_title')} maxLength={80} required disabled={!canManage || saving} />
                     <Input id="deployment-language" label="Language" value={form.language} onChange={setField('language')} maxLength={60} required disabled={!canManage || saving} />

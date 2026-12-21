@@ -390,7 +390,10 @@ The default model is `gpt-transcribe`. Transcription adds an OpenAI Audio API
 charge. Audio duration, reported provider usage, and processing time appear
 in telemetry.
 
-To test, serve the widget and its allowed host page over HTTPS. Load the current
+For local testing, add `localhost` to the deployment's allowed domains and open the host page at an address such as
+`http://localhost:5173`. Any local port works. Sessions stay bound to their original scheme and port.
+
+For public sites, serve the widget and its allowed host page over HTTPS. Load the current
 embed script, allow microphone access, record a message, and stop. Check that
 the voice bubble appears while transcription runs, then shows the transcript and
 a text reply. Try a typed follow-up and cancel a second recording to verify both

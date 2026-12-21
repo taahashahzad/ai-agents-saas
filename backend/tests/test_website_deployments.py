@@ -136,6 +136,19 @@ def test_public_chat_rejects_client_tool_and_tenant_overrides(client, make_busin
     assert response.status_code == 422
 
 
+def test_localhost_requires_opt_in_and_binds_session_to_port(client, make_business):
+    business = make_business()
+    agent = create_agent(client, business["id"]).json()
+    deployment = create_deployment(
+        client, business["id"], agent["agent_id"], allowed_domains=["localhost", "example.com"]
+    ).json()
+    deployment_id = deployment["deployment_id"]
+    for origin in ["http://example.com", "https://example.com:3000", "http://localhost.example.com"]:
+        assert initialize(client, deployment_id, origin).status_code == 403
+    token = initialize(client, deployment_id, "http://localhost:5173").json()["session_token"]
+    assert send(client, token, site_origin="http://localhost:3000").status_code == 403
+
+
 def test_origin_and_session_are_bound_and_expiring(client, make_business, fake_db):
     business = make_business()
     agent = create_agent(client, business["id"]).json()
@@ -143,6 +156,7 @@ def test_origin_and_session_are_bound_and_expiring(client, make_business, fake_d
 
     denied_origin = initialize(client, deployment["deployment_id"], "https://evil.example.com")
     assert denied_origin.status_code == 403
+    assert initialize(client, deployment["deployment_id"], "http://localhost:5173").status_code == 403
 
     initialized = initialize(client, deployment["deployment_id"])
     token = initialized.json()["session_token"]
