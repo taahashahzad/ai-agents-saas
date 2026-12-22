@@ -9,7 +9,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.services import quotas
+from app.services import billing, quotas
 from app.core import transactions
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from app.core.security import AuthenticatedUser
@@ -90,6 +90,8 @@ def _observed(client, instance, record):
 def status(db, ctx, client):
     ref = _integration(db, ctx.business_id)
     record = ref.get().to_dict()
+    if record and billing.enforcing() and not quotas.limits(db, ctx.business.get("owner_id"), None, now())["whatsapp"]:
+        return _public(record, client is not None, include_qr=False)
     if not record or not client or ctx.business.get("status") == "archived" or not record.get("active"):
         return _public(record, client is not None, include_qr=ctx.business.get("status") != "archived")
     if record.get("operation_until", now()) > now():
@@ -140,8 +142,9 @@ def manage(db, ctx, client, operation, agent_id=None):
                   "created_at": current["created_at"] if current else now(), "updated_at": now(),
                   "revision": revision, "operation_until": now() + timedelta(minutes=2),
                   "active": False, "connection_status": "disconnected", "qr": None, "connected_phone_number": None}
-        if not current:
-            quotas.guard(db, transaction, business.get("owner_id"), "whatsapp")
+        if operation == "connect":
+            # The inventory already counts the saved integration on a reconnect.
+            quotas.guard(db, transaction, business.get("owner_id"), "whatsapp", amount=0 if current else 1)
         transaction.set(ref, record)
         if not current:
             transaction.set(_instance(db, instance), {"business_id": ctx.business_id, "provider": "evolution"})

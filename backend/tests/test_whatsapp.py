@@ -86,6 +86,34 @@ def connect(client, provider, business, agent, user="alice"):
     return (set(provider.instances) - existing).pop()
 
 
+def test_free_owner_cannot_connect_or_reconnect(client, evolution, make_business, fake_db, monkeypatch):
+    from app.services import billing
+
+    monkeypatch.setenv("POLAR_MODE", "sandbox")
+    monkeypatch.setenv("BILLING_ENFORCE_LIMITS", "true")
+    provider, _ = evolution
+    business = make_business()
+    agent = create_agent(client, business["id"]).json()
+    account = billing.account(fake_db, "alice-uid")
+    url = endpoint(business)
+    headers = bearer("alice")
+
+    def attempt():
+        return client.post(url + "/connect", headers=headers, json={"agent_id": agent["agent_id"]})
+
+    assert attempt().status_code == 403
+    assert not provider.instances
+    account.set({"plan": "starter"})
+    connect(client, provider, business, agent)
+    assert attempt().status_code == 200
+    account.set({"plan": "free"})
+    assert client.get(url, headers=headers).json()["qr_code"] is None
+    assert attempt().status_code == 403
+    assert client.post(url + "/disconnect", headers=headers).status_code == 200
+    assert attempt().status_code == 403
+    assert client.delete(url, headers=headers).status_code == 204
+
+
 def hook(client, provider, instance, data, *, event="messages.upsert", use_secret=True, actual=None):
     webhook = provider.webhooks[instance]
     url = httpx.URL(webhook["url"]).path
