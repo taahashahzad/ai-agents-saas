@@ -1,6 +1,6 @@
 # Agentify billing sandbox
 
-Only Polar sandbox is wired. No production payment URL or live credential fallback is configured. The existing application stays usable without credentials. Plan comparisons reflect proposed limits. Sandbox transactions never enable or revoke production features.
+Polar defaults to sandbox. Leave POLAR_MODE unset or set it to sandbox for testing. Sandbox and live use separate tokens, signing secrets, product IDs, checkout records and usage. APP_ENV does not select the payment environment.
 
 ## First test
 
@@ -37,4 +37,20 @@ The verified Firebase UID is the external customer ID. Billing is per owner, ind
 
 Firestore collections `polar_sandbox_accounts` and `polar_sandbox_checkouts` are server-only. Deny direct client reads and writes. Signed events trigger a fresh read from Polar. Repeated or stale deliveries do not increment usage or grant extra credits. Open checkout IDs are reserved per owner until expiry. Portal tokens and hosted checkout URLs are not persisted.
 
-Before any live rollout, test paid checkout and cancellation end to end, validate regional eligibility, confirm webhook delivery, add payment failure and refund handling, enforce entitlements and monthly metering, and review access rules. Add-ons, usage alerts and revenue reports remain outside this first sandbox integration.
+## Limits and upgrades
+
+- The billing page and admin Overview use the backend's active environment. Sandbox metering starts automatically with a configured token, webhook secret and origin. Set BILLING_METER_USAGE=true to test usage without Polar. To test enforcement set BILLING_ENFORCE_LIMITS=true on a test backend. Leave it false to observe usage without blocking requests. Live mode always enforces.
+- Monthly AI replies and voice minutes reset at 00:00 UTC on the first day of each calendar month, including annual subscriptions. Usage belongs to the business owner and stays with the same month through plan changes. Reservations expire after 15 minutes if a process stops. The playground counts. Website replies count at successful persistence, WhatsApp at provider acceptance, and voice at successful transcription. Data is stored in the months subcollection of each account.
+- Creation limits cover active owned businesses, agents, saved website deployments, distinct members including the owner, uploaded document bytes and WhatsApp integration records. Disconnected integrations occupy a slot until deleted. A downgrade keeps records and blocks additions beyond capacity. Free accounts cannot use WhatsApp replies, voice minutes or new booking tools when enforcement is active.
+- In Polar's customer portal enable subscription plan changes and cancellation. Configure available products and proration for the organization. Test the charge preview, upgrade, scheduled downgrade, cancellation, and renewal. The app follows active customer state from signed customer.state_changed events and refreshes on opening Billing. Use Refresh status after returning from the portal.
+- Platform admins see current active and canceling subscriptions, counts by plan and estimated list-price MRR and ARR for each currency separately. This snapshot excludes subscriptions set to cancel from recurring totals. It is independent of the telemetry date filter and does not report cash receipts.
+
+## Production checklist
+
+1. Use separate production and staging backends. Restrict all polar_live_* and polar_sandbox_* Firestore documents and their subcollections to the backend. Use a dedicated Polar organization for Agentify so unrelated subscriptions cannot block reconciliation.
+2. Configure a live organization token and live product mapping with the same key pattern as sandbox. Use only prices you intend to offer. Any configured currency is selectable by all buyers. If PKR is region-restricted, leave those products unavailable until eligibility checks are in place, including in the portal.
+3. Set POLAR_LIVE_TOKEN, POLAR_LIVE_PRODUCTS, POLAR_LIVE_ORIGIN (the HTTPS frontend origin) and POLAR_LIVE_WEBHOOK_SECRET on the server. Use the live endpoint's Standard Webhooks secret. Subscribe to customer.state_changed at https://YOUR_BACKEND/api/v1/billing/webhook. Avoid sharing credentials between services or environments.
+4. Verify checkout, delivery, plan changes, cancellation and limits in sandbox first. Review all existing accounts because live enforcement treats owners without a synced live subscription as Free. Sandbox data does not migrate.
+5. Only when ready to take real payments, set POLAR_MODE=live and restart all backend workers together. Keep the frontend and backend releases in sync. Live checkout can move real money. Check webhook deliveries and subscription status. Switching back to sandbox does not cancel any real subscriptions or stop renewals.
+
+Additional credit purchases, invoice-level financial reconciliation, regional price eligibility and automated refund follow-up remain separate work.

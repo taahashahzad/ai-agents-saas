@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.services import quotas
 from app.core import transactions
 from app.core.emails import normalize_email
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -195,6 +196,7 @@ def accept_invitation(db: Client, invitee: InviteeIdentity, invitation_id: str) 
         if member.exists:
             raise ConflictError("You are already a member of this business.", code="already_member")
 
+        quotas.guard(db, txn, business.to_dict().get("owner_id"), "members", member=invitee.uid)
         txn.create(member_ref, {"uid": invitee.uid, "role": role.value, "joined_at": now,
                                 "email": invitee.email})
         txn.update(ref, {"status": InvitationStatus.accepted.value, "accepted_at": now})

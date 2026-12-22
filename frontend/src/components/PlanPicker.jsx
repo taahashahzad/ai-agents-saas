@@ -66,9 +66,11 @@ export default function PlanPicker({ account, busy, onChoose, onCheck }) {
                 plan === 'starter' ? 'Bookings, full widget customization and basic analytics' :
                 'Bookings, custom branding and advanced analytics' + (plan === 'business' ? ' with priority support' : '')}</p>
               {account && (current ? <span className="py-2 text-center text-sm font-medium text-indigo-700">Current plan</span> :
-                account.plan === 'free' && <Button disabled={!available || !!busy || (account.verified && !!account.pending)}
+                account.plan !== 'free' ? <Button variant="secondary" disabled={!!busy || !account.verified} onClick={() => onChoose('portal')}>
+                  {plan === 'free' ? 'Manage cancellation' : 'Change in Polar'}
+                </Button> : <Button disabled={!available || !!busy || (account.verified && !!account.pending)}
                   loading={busy === key} onClick={account.verified ? () => onChoose(key) : onCheck}>
-                  {!available ? 'Unavailable' : !account.verified ? 'Check verification' : account.pending ? 'Checkout pending' : 'Test checkout'}
+                  {!available ? 'Unavailable' : !account.verified ? 'Check verification' : account.pending ? 'Checkout pending' : account.mode === 'live' ? 'Continue to checkout' : 'Test checkout'}
                 </Button>)}
             </article>
           );

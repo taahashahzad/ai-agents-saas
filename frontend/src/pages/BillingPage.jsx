@@ -11,7 +11,10 @@ import Notice from '../components/Notice';
 import Spinner from '../components/Spinner';
 import PlanPicker from '../components/PlanPicker';
 
-const names = { businesses: 'Businesses', agents: 'AI agents', websites: 'Websites', members: 'Team members' };
+const names = {
+  replies: 'AI replies', voice_minutes: 'Voice minutes', storage_mb: 'Storage (MB)', whatsapp: 'WhatsApp',
+  businesses: 'Businesses', agents: 'AI agents', websites: 'Websites', members: 'Team members',
+};
 const message = e => e.response?.data?.error?.message || 'Could not contact billing. Please try again.';
 
 export default function BillingPage() {
@@ -86,7 +89,7 @@ export default function BillingPage() {
     try {
       const portal = key === 'portal';
       const { data } = await api.post(ENDPOINTS.billing + (portal ? '/portal' : '/checkout'),
-        portal ? {} : { plan, interval, currency });
+        portal ? {} : { plan, interval, currency, mode: account.mode });
       window.location.assign(data.url);
     } catch (e) {
       setError(message(e));
@@ -101,12 +104,15 @@ export default function BillingPage() {
         <h1 className="font-semibold">Billing and usage</h1>
         <Button variant="secondary" disabled={!!busy || checking} onClick={reload}>{checking ? "Checking..." : "Refresh status"}</Button>
       </header>
-      <Notice type="info">Polar sandbox · No real charges. Plans cover businesses you own. Limits are shown for testing and do not restrict access.</Notice>
+      {account && <Notice type={account.mode === 'live' ? 'warning' : 'info'}>
+        {account.mode === 'live' ? 'Live billing. Purchases use real money.' : 'Polar sandbox. No real charges.'}
+        {' '}Plans cover businesses you own. {account.enforcing ? 'Plan limits are active.' : 'Limits are for comparison only.'}
+      </Notice>}
       <ErrorAlert message={error} onRetry={reload} />
       {!account && checking && !error && <Spinner label="Checking subscription…" />}
       {account && <>
         {returned && <Notice type={account.plan === 'free' ? 'warning' : 'success'}>
-          {account.plan === 'free' ? 'No active subscription confirmed yet. Refresh status to check again.' : 'Polar confirmed your sandbox subscription.'}
+          {account.plan === 'free' ? 'No active subscription confirmed yet. Refresh status to check again.' : 'Polar confirmed your subscription.'}
         </Notice>}
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -120,16 +126,22 @@ export default function BillingPage() {
           </div>
           <div className="mt-6 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
             {Object.entries(names).map(([field, name]) => {
-              const count = account.usage[field];
+              const count = Number(account.usage[field].toFixed(2));
               const limit = account.plans[account.plan].limits[field];
               return <div key={field}>
                 <div className="flex justify-between gap-2 text-sm"><span>{name}</span><span>{count} / {limit}</span></div>
-                <progress className="mt-2 block h-2 w-full accent-indigo-600" aria-label={name} max={limit} value={Math.min(count, limit)} />
+                {limit === 0 ? <span className="text-xs text-slate-500">Not included</span> : <progress className="mt-2 block h-2 w-full accent-indigo-600" aria-label={name} max={limit} value={Math.min(count, limit)} />}
               </div>;
             })}
           </div>
+          <p className="mt-5 text-sm text-slate-500">
+            {account.metering ? <>Replies and voice minutes reset on {new Date(account.resets_at).toLocaleDateString(undefined, { timeZone: 'UTC', dateStyle: 'long' })} at 00:00 UTC. Usage includes the agent playground.</> : 'Monthly metering is disabled.'}
+          </p>
+          {account.plan !== 'free' && <p className="mt-2 text-sm text-slate-600">
+            Use the Polar portal to change plans or cancel. Review any prorated charge and effective date there, then refresh status when you return.
+          </p>}
         </Card>
-        {!account.available.length ? <Notice type="warning">Polar sandbox credentials and product IDs are required to enable checkout.</Notice>
+        {!account.available.length ? <Notice type="warning">Checkout is unavailable until Polar is configured.</Notice>
           : !account.verified && <Notice type="warning">
             {checking ? 'Checking email verification...' : <>
               Firebase has not confirmed {auth.currentUser?.email} yet.{' '}

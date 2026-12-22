@@ -239,3 +239,9 @@ def update_thresholds(payload: AlertThresholds, db: Db,
         "thresholds": payload.model_dump(), "updated_by": user.uid, "updated_at": SERVER_TIMESTAMP,
     })
     return {"thresholds": payload}
+
+
+@router.get("/revenue")
+def revenue(db: Client = Depends(get_db)):
+    from app.services.quotas import revenue as summarize
+    return summarize(db)

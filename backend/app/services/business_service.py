@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.services import quotas
 from app.core.emails import normalize_email
 from app.core.errors import ConflictError, ForbiddenError
 from app.core.permissions import Permission, has_permission
@@ -49,10 +50,11 @@ def create_business(db: Client, user: AuthenticatedUser, payload: BusinessCreate
                   "email": normalize_email(user.email)}
 
     # Atomic: either both documents are written or neither is.
-    batch = db.batch()
-    batch.set(business_ref, business)
-    batch.set(business_ref.collection(MEMBERS).document(user.uid), membership)
-    batch.commit()
+    def save(batch):
+        batch.set(business_ref, business)
+        batch.set(business_ref.collection(MEMBERS).document(user.uid), membership)
+
+    quotas.write(db, user.uid, "businesses", save)
 
     return _out(business_ref.id, business, BusinessRole.owner.value)
 

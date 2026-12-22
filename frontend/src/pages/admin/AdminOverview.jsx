@@ -45,11 +45,30 @@ export function Trends({ data }) {
   </div>;
 }
 
+function Revenue() {
+  const report = useReport('/revenue');
+  return <Report report={report}>{data => <section className="space-y-3">
+    <h2 className="admin-section-title">Subscription revenue ? {data.mode === 'live' ? 'Live' : 'Sandbox'}</h2>
+    <p className="text-sm text-slate-600">Current synced subscriptions across all dates. Estimated at list price before discounts, refunds, fees and tax. Scheduled cancellations are excluded from recurring revenue.</p>
+    {!Object.keys(data.currencies).length && <p className="admin-empty">No active paid subscriptions synced yet.</p>}
+    {Object.entries(data.currencies).map(([currency, row]) => {
+      const money = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' });
+      return <Metrics key={currency} items={[
+        ['Active subscriptions', row.active, Object.entries(row.plans).map(([plan, count]) => count + ' ' + plan).join(' / ')],
+        ['Ending at renewal', row.canceling],
+        ['Estimated MRR', money.format(row.annual_minor / 1200)],
+        ['Estimated ARR', money.format(row.annual_minor / 100)],
+      ]} />;
+    })}
+  </section>}</Report>;
+}
+
 export default function AdminOverview() {
   const window = useAdminWindow();
   const report = useReport('/overview', window);
   return <>
     <PageHeading title="Platform overview" description="Track businesses, AI usage, API spending, and request health." />
+    <Revenue />
     <Report report={report}>{(data) => <>
       <section className="admin-overview-band">
         <div><h2>Business activity</h2><p>Current business counts with new registrations in your selected range.</p></div>

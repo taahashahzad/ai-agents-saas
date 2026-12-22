@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from openai import APIStatusError, OpenAI, OpenAIError, RateLimitError
 
+from app.services import quotas
 from app.core import transactions
 from app.core.errors import (
     ConflictError, ForbiddenError, NotFoundError, PayloadTooLargeError,
@@ -43,7 +44,7 @@ def _turn_ref(db, session, message_id):
     return db.collection(VOICE_TURNS).document(key)
 
 
-def transcribe(db, session, agent, settings, client, message_id, data):
+def transcribe(db, session, agent, settings, client, message_id, data, *, business=None):
     if not data:
         raise UnprocessableEntityError("Record a voice message before sending.", code="widget_audio_empty")
     if len(data) > settings.voice_max_bytes:
@@ -79,9 +80,11 @@ def transcribe(db, session, agent, settings, client, message_id, data):
     cached = transactions.run_in_transaction(db, claim)
     if cached:
         return {key: cached[key] for key in ("transcript", "duration_seconds")}
+    ticket = None
     try:
         with telemetry.stage("voice_audio_validation"):
             filename, content_type, seconds = inspect_recording(data, settings.voice_max_duration_seconds)
+        ticket = quotas.reserve(db, business or {}, seconds=seconds)
         language = {} if agent.voice.language == "auto" else {"language": agent.voice.language}
         with telemetry.provider_call("voice_transcription", settings.voice_transcription_model) as operation:
             operation.audio_seconds = seconds
@@ -94,11 +97,17 @@ def transcribe(db, session, agent, settings, client, message_id, data):
             raise UnprocessableEntityError("No speech was detected. Try recording again.", code="widget_no_speech")
         output = {"transcript": transcript[:4000].strip(), "duration_seconds": seconds}
     except Exception as exc:
+        quotas.finish(ticket, False)
         settle(None)
         if isinstance(exc, OpenAIError):
             raise _provider_error(exc) from exc
         raise
-    settle(output)
+    try:
+        settle(output)
+    except Exception:
+        quotas.finish(ticket, False)
+        raise
+    quotas.finish(ticket, True)
     return output
 
 

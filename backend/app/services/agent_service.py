@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from google.cloud.firestore import Client
 
+from app.services import quotas
 from app.core.errors import NotFoundError, UnprocessableEntityError
 from app.core.config import Settings
 from app.schemas.agent import (
@@ -118,7 +119,7 @@ def create_agent(db: Client, ctx: BusinessContext, settings: Settings, payload: 
         "created_at": now,
         "updated_at": now,
     }
-    ref.create(agent)
+    quotas.create(db, ctx, "agents", ref, agent)
     return AgentOut.model_validate(agent)
 
 

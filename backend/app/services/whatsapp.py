@@ -9,6 +9,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
+from app.services import quotas
 from app.core import transactions
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from app.core.security import AuthenticatedUser
@@ -139,6 +140,8 @@ def manage(db, ctx, client, operation, agent_id=None):
                   "created_at": current["created_at"] if current else now(), "updated_at": now(),
                   "revision": revision, "operation_until": now() + timedelta(minutes=2),
                   "active": False, "connection_status": "disconnected", "qr": None, "connected_phone_number": None}
+        if not current:
+            quotas.guard(db, transaction, business.get("owner_id"), "whatsapp")
         transaction.set(ref, record)
         if not current:
             transaction.set(_instance(db, instance), {"business_id": ctx.business_id, "provider": "evolution"})
@@ -341,7 +344,7 @@ def _deliver(db, client, instance, entry, rag_factory):
                 "whatsapp_number": phone, "created_at": now(), "updated_at": now()})
         transaction.set(event_ref, {**event, "phase": "sending" if event else "processing", "lease": lease, "reply": None,
                                     "created_at": event.get("created_at", now()), "updated_at": now()})
-        return (True, event.get("reply"), stale or outdated, event.get("review_id"))
+        return (event.get("billable", True), event.get("reply"), stale or outdated, event.get("review_id"))
 
     try:
         claimed = transactions.run_in_transaction(db, claim)
@@ -357,6 +360,7 @@ def _deliver(db, client, instance, entry, rag_factory):
         return fresh
 
     review_id = claimed[3]
+    billable = claimed[0] and not (claimed[1] is None and claimed[2])
 
     def settle(phase, *, reply=None, provider_id=None, release=True):
         def change(transaction):
@@ -364,7 +368,7 @@ def _deliver(db, client, instance, entry, rag_factory):
             conversation = conversation_ref.get(transaction=transaction).to_dict() or {}
             if saved.get("lease") != lease or conversation.get("whatsapp_lease") != lease:
                 raise ConflictError("WhatsApp delivery ownership changed.")
-            transaction.update(event_ref, {"phase": phase, "reply": reply, "review_id": review_id, "provider_message_id": provider_id, "updated_at": now()})
+            transaction.update(event_ref, {"phase": phase, "reply": reply, "billable": billable, "review_id": review_id, "provider_message_id": provider_id, "updated_at": now()})
             if release:
                 update = {"whatsapp_lease_until": now()}
                 if phase == "sent" and not claimed[2]:
@@ -374,45 +378,59 @@ def _deliver(db, client, instance, entry, rag_factory):
                 transaction.update(conversation_ref, update)
         transactions.run_in_transaction(db, change)
 
-    reply = claimed[1]
-    if reply is None and claimed[2]:
-        reply = "That reply refers to an earlier message. Please reply to the latest question."
-    if reply is None:
-        ctx = BusinessContext(AuthenticatedUser(uid=f"whatsapp-{conversation_id}", email=None),
-                              business_id, binding["business"], BusinessRole.member)
-        session = {"agent_id": agent.agent_id, "conversation_id": conversation_id,
-                   "deployment_id": instance, "channel": "whatsapp"}
-        payload = SimpleNamespace(message=message, choice_id=None, voice_message_id=None, confirmation_id=None)
-        telemetry.bind(db=db, business_id=business_id, agent_id=agent.agent_id, conversation_id=conversation_id)
-        try:
-            end = None
-            for line in widget_stream.stream_turn(db, payload, ctx, session, agent, rag_factory, perf_counter(),
-                                                  authorize=authorize, render_history=_text_reply):
-                end = json.loads(line)
-            if not end or end.get("type") not in {"done", "error"}:
-                settle("failed")
-                return
-            review_id = (end.get("confirmation") or {}).get("id")
-            reply = _text_reply(end)
-            settle("sending", release=False)
-        except Exception:
-            settle("failed")
-            logger.warning("whatsapp_agent_turn_failed")
-            return
     try:
-        authorize()
-        provider_id = client.send_text(instance, phone, reply)
-    except NotFoundError:
+        ticket = quotas.reserve(db, binding["business"], whatsapp=True) if billable else None
+    except ForbiddenError:
         settle("failed")
-    except EvolutionError as exc:
-        logger.warning("whatsapp_outbound_failed provider_status=%s retryable=%s", exc.status, exc.retryable)
-        if exc.retryable:
-            settle("ready", reply=reply)
-            raise ServiceUnavailableError("WhatsApp delivery is temporarily unavailable.") from exc
-        settle("unverified")
-    else:
-        settle("sent", provider_id=provider_id)
-        logger.info("whatsapp_outbound_confirmed")
+        return
+    delivered = False
+    try:
+        reply = claimed[1]
+        if reply is None and claimed[2]:
+            reply = "That reply refers to an earlier message. Please reply to the latest question."
+        if reply is None:
+            ctx = BusinessContext(AuthenticatedUser(uid=f"whatsapp-{conversation_id}", email=None),
+                                  business_id, binding["business"], BusinessRole.member)
+            session = {"agent_id": agent.agent_id, "conversation_id": conversation_id,
+                       "deployment_id": instance, "channel": "whatsapp"}
+            payload = SimpleNamespace(message=message, choice_id=None, voice_message_id=None, confirmation_id=None)
+            telemetry.bind(db=db, business_id=business_id, agent_id=agent.agent_id, conversation_id=conversation_id)
+            try:
+                end = None
+                for line in widget_stream.stream_turn(db, payload, ctx, session, agent, rag_factory, perf_counter(),
+                                                      authorize=authorize, render_history=_text_reply):
+                    end = json.loads(line)
+                if not end or end.get("type") not in {"done", "error"}:
+                    settle("failed")
+                    return
+                if end["type"] == "error":
+                    billable = False
+                    quotas.finish(ticket, False)
+                    ticket = None
+                review_id = (end.get("confirmation") or {}).get("id")
+                reply = _text_reply(end)
+                settle("sending", release=False)
+            except Exception:
+                settle("failed")
+                logger.warning("whatsapp_agent_turn_failed")
+                return
+        try:
+            authorize()
+            provider_id = client.send_text(instance, phone, reply)
+        except NotFoundError:
+            settle("failed")
+        except EvolutionError as exc:
+            logger.warning("whatsapp_outbound_failed provider_status=%s retryable=%s", exc.status, exc.retryable)
+            if exc.retryable:
+                settle("ready", reply=reply)
+                raise ServiceUnavailableError("WhatsApp delivery is temporarily unavailable.") from exc
+            settle("unverified")
+        else:
+            delivered = True
+            settle("sent", provider_id=provider_id)
+            logger.info("whatsapp_outbound_confirmed")
+    finally:
+        quotas.finish(ticket, delivered)
 
 
 def receive(db, client, instance, payload, rag_factory):

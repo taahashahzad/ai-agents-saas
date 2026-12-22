@@ -1,4 +1,5 @@
 """Runs an authorized agent chat and persists successful turns."""
+from app.services import quotas
 from app.core.errors import ConflictError
 from app.core import transactions
 from app.schemas.agent import AgentOut, AgentStatus
@@ -23,6 +24,17 @@ def chat_agent(
     agent: AgentOut | None = None,
 ) -> AgentChatOut:
     require_active_business(ctx)
+    ticket = quotas.reserve(db, ctx.business)
+    try:
+        result = _chat(db, ctx, agent_id, payload, rag, agent)
+    except BaseException:
+        quotas.finish(ticket, False)
+        raise
+    quotas.finish(ticket, True)
+    return result
+
+
+def _chat(db, ctx, agent_id, payload, rag, agent):
     with telemetry.stage("agent_configuration"):
         agent = agent or agent_service.get_agent(db, ctx, agent_id)
     telemetry.bind(db=db, business_id=ctx.business_id, agent_id=agent.agent_id)

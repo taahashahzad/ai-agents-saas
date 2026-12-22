@@ -62,5 +62,5 @@ export const questions = [
   ['How do I add an agent to my website?', 'Create a website deployment for your configured agent and add its embed snippet to your site. The deployment connects the website chat to your agent.'],
   ['Can I customize my agent?', 'Yes. You can configure its role, tone, and instructions, choose the knowledge it uses, and customize the website chat presentation.'],
   ['What actions can an agent take?', 'An agent can use the tools available to its configuration, such as restaurant reservations or clinic appointments. The available actions depend on your setup and integrations.'],
-  ['How much does Agentify cost?', 'Free includes 50 AI replies per month. Starter, Pro and Business include higher monthly limits. Paid checkout is currently available for testing only.'],
+  ['How much does Agentify cost?', 'Free includes 50 AI replies per month. Starter, Pro and Business include higher monthly limits. Check Billing and usage for available payment options.'],
 ];

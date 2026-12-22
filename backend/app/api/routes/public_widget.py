@@ -144,12 +144,12 @@ def transcribe_widget_audio(
             payload = PublicWidgetSessionIn(session_token=session_token, site_origin=site_origin)
         except ValidationError as exc:
             raise BadRequestError("The chat session or website is invalid.") from exc
-        _, session, agent = _validate_session(db, payload, request, settings, operation="voice-transcribe")
+        ctx, session, agent = _validate_session(db, payload, request, settings, operation="voice-transcribe")
         widget_voice.require_voice(settings, agent)
         if audio.size is not None and audio.size > settings.voice_max_bytes:
             raise PayloadTooLargeError("This recording exceeds the upload size limit.")
         data = audio.file.read(settings.voice_max_bytes + 1)
         response.headers["Cache-Control"] = "no-store"
-        return widget_voice.transcribe(db, session, agent, settings, audio_factory(), voice_message_id, data)
+        return widget_voice.transcribe(db, session, agent, settings, audio_factory(), voice_message_id, data, business=ctx.business)
     finally:
         audio.file.close()

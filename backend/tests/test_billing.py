@@ -15,6 +15,7 @@ SELECTION = {"plan": "pro", "interval": "month", "currency": "pkr"}
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
+    monkeypatch.setenv("POLAR_MODE", "sandbox")
     for key in ("TOKEN", "ORIGIN", "WEBHOOK_SECRET", "PRODUCTS"):
         monkeypatch.delenv("POLAR_SANDBOX_" + key, raising=False)
 
@@ -107,8 +108,8 @@ def test_webhook_reconciles_current_state(client, polar, fake_db):
     assert client.post(ROOT + "/webhook", headers=headers, content=body + " ").status_code == 400
     for _ in range(2):
         assert client.post(ROOT + "/webhook", headers=headers, content=body).status_code == 200
-    assert fake_db.docs[billing.ACCOUNTS + "/alice-uid"]["plan"] == "pro"
+    assert fake_db.docs["polar_sandbox_accounts" + "/alice-uid"]["plan"] == "pro"
     assert client.post(ROOT + "/checkout", headers=bearer("alice"), json=SELECTION).status_code == 409
     state["active_subscriptions"] = []
     assert client.post(ROOT + "/webhook", headers=headers, content=body).status_code == 200
-    assert fake_db.docs[billing.ACCOUNTS + "/alice-uid"]["plan"] == "free"
+    assert fake_db.docs["polar_sandbox_accounts" + "/alice-uid"]["plan"] == "free"

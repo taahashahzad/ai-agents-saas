@@ -3,6 +3,7 @@ import json
 import logging
 from time import perf_counter
 
+from app.services import quotas
 from app.core.errors import AppError, ConflictError, ServiceUnavailableError
 from app.schemas.public_widget import PublicWidgetSource
 from app.services import conversation_engine as engine
@@ -21,6 +22,7 @@ def _event(kind, **data):
 def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, authorize=None, render_history=None):
     voice_ref = lease = None
     saved = False
+    ticket = None
     try:
         with telemetry.stage("conversation_configuration"):
             loaded = conversation_service.load_conversation(db, ctx, session["conversation_id"], agent.agent_id)
@@ -39,6 +41,9 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                 saved = True
                 yield _event("done", **replay)
                 return
+        # WhatsApp meters at delivery, including provider retries.
+        if channel != "whatsapp":
+            ticket = quotas.reserve(db, ctx.business)
         sources, confirmation, options = [], None, []
         candidate = memory_update = None
         language = agent_intelligence.action_language(payload.message, conversation.get("reply_language"))
@@ -140,6 +145,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
                 else:
                     persist()
         saved = True
+        quotas.finish(ticket, True)
         telemetry.intelligence("turn_completed", pending_confirmation=bool(confirmation))
         yield _event("done", **result)
     except AppError as exc:
@@ -154,6 +160,8 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
         logger.error("widget_turn_failed error_type=%s", type(exc).__name__)
         yield _event("error", code="internal_error", message="Your message could not be processed. Try again.")
     finally:
+        if not saved:
+            quotas.finish(ticket, False)
         if voice_ref and not saved:
             try:
                 widget_voice.release_chat(db, voice_ref, lease)

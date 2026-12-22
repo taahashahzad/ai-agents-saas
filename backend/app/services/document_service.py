@@ -13,6 +13,7 @@ from google.cloud import firestore
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.services import quotas
 from app.core.errors import (
     BadGatewayError,
     ConflictError,
@@ -103,7 +104,7 @@ def upload_document(db: Client, storage, ctx: BusinessContext, *, filename: str 
         "is_deleted": False,
     }
     try:
-        doc_ref.create(record)
+        quotas.create(db, ctx, "storage_mb", doc_ref, record, len(data) / 1048576)
     except Exception:
         _best_effort_delete(storage, path)    # don't leave an unreferenced file behind
         raise

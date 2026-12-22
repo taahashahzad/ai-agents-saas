@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from google.cloud.firestore import Client, FieldFilter
 
+from app.services import quotas
 from app.core.errors import NotFoundError
 from app.schemas.website_deployment import (
     DeploymentStatus,
@@ -68,7 +69,7 @@ def create_deployment(
         "created_at": now,
         "updated_at": now,
     }
-    ref.create(data)
+    quotas.create(db, ctx, "websites", ref, data)
     return WebsiteDeploymentOut.model_validate(data)
 
 

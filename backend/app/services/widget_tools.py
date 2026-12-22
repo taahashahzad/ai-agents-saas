@@ -15,7 +15,7 @@ from app.core.errors import ConflictError
 from app.schemas.restaurant import RestaurantSettings
 from app.services import conversation_engine as engine
 from app.services.conversation_engine import ContactReply
-from app.services import booking_changes, workflow, conversation_service, restaurant_actions, scheduled_bookings
+from app.services import quotas, booking_changes, workflow, conversation_service, restaurant_actions, scheduled_bookings
 from app.services.agent_tools import ToolResult
 from app.services.observability import context as telemetry
 from app.services.restaurant_catalog import entries_for
@@ -86,6 +86,11 @@ def get_registry(db, business_id, business, transaction=None, *, agent=None):
     else:
         return None, {}
     disabled = set(agent.intelligence.disabled_tools) if agent else set()
+    if not quotas.bookings_allowed(db, business, transaction):
+        if business_type == "restaurant":
+            disabled.update({"prepare_reservation", "check_reservation_slots"})
+        else:
+            disabled.update({category.prepare_tool, category.slots_tool})
     return settings, {
         name: replace(tool, choice_tool=None) if tool.choice_tool in disabled else tool
         for name, tool in registry.items() if name not in disabled

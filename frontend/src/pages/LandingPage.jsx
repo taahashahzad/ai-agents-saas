@@ -241,7 +241,7 @@ export default function LandingPage() {
         <section id="pricing" className="lp-section lp-pricing">
           <div className="lp-container">
             <SectionHeading label="Pricing" title="Plans and pricing"
-              description="Compare monthly limits across your businesses. Paid plans are currently in sandbox testing." centered />
+              description="Compare monthly limits across your businesses. Sign in to see available checkout options." centered />
             <PlanPicker />
             <div className="lp-pricing-action"><GetStarted /></div>
           </div>
