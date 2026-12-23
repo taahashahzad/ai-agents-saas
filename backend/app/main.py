@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.datastructures import MutableHeaders
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import admin, agents, businesses, conversations, documents, health, invitations, knowledge, members, public_widget, rag, users, website_deployments, whatsapp
@@ -15,7 +16,25 @@ from app.services.observability.context import warm_context_tokenizer
 
 # At DEBUG these libraries log object keys, request URLs and request parameters (which can
 # include file contents). Keep them quiet no matter what LOG_LEVEL is.
-_QUIET_LIBRARIES = ("boto3", "botocore", "s3transfer", "urllib3", "openai", "qdrant_client")
+_QUIET_LIBRARIES = ("boto3", "botocore", "s3transfer", "urllib3", "httpx", "httpcore", "openai", "qdrant_client")
+
+
+class ApiResponseHeaders:
+    """Keep authenticated data out of caches, including streamed responses."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def add_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "no-referrer"
+                if scope.get("path", "").startswith("/api/"):
+                    headers["Cache-Control"] = "private, no-store"
+            await send(message)
+        await self.app(scope, receive, add_headers)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -54,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["X-Request-ID"],
         max_age=600,
     )
+    app.add_middleware(ApiResponseHeaders)
     register_exception_handlers(app)
 
     app.include_router(health.router)

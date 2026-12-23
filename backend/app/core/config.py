@@ -82,7 +82,21 @@ class Settings:
 
 @lru_cache
 def get_settings() -> Settings:
-    origins = _csv(os.getenv("CORS_ORIGINS", "http://localhost:5173,127.0.0.1:5173"))
+    app_env = (_env("APP_ENV") or "development").lower()
+    production = app_env == "production"
+    origins = _csv(os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))
+    if production:
+        from urllib.parse import urlsplit
+
+        if not origins:
+            raise RuntimeError("Set CORS_ORIGINS to the HTTPS frontend origin.")
+        for origin in origins:
+            parsed = urlsplit(origin)
+            if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                    or parsed.path or parsed.query or parsed.fragment or "*" in origin):
+                raise RuntimeError("Production CORS_ORIGINS requires explicit HTTPS origins without paths.")
+        if len(_env("WIDGET_RATE_LIMIT_SECRET") or "") < 32:
+            raise RuntimeError("Set WIDGET_RATE_LIMIT_SECRET to at least 32 random characters.")
     if "*" in origins:
         raise RuntimeError("CORS_ORIGINS must list explicit frontend origins; '*' is not allowed.")
     account_id = _env("R2_ACCOUNT_ID")
@@ -110,13 +124,13 @@ def get_settings() -> Settings:
     if not 0 <= min_score <= 1:
         raise RuntimeError("RAG_MIN_SCORE must be between 0 and 1.")
     return Settings(
-        app_env=os.getenv("APP_ENV", "development"),
+        app_env=app_env,
         cors_origins=origins,
         firebase_credentials_path=os.getenv("FIREBASE_CREDENTIALS_PATH") or None,
         firebase_project_id=os.getenv("FIREBASE_PROJECT_ID") or None,
-        check_token_revoked=_bool(os.getenv("CHECK_TOKEN_REVOKED")),
+        check_token_revoked=production or _bool(os.getenv("CHECK_TOKEN_REVOKED")),
         log_level=os.getenv("LOG_LEVEL", "INFO"),
-        require_verified_email=_bool(os.getenv("REQUIRE_VERIFIED_EMAIL"), default=True),
+        require_verified_email=production or _bool(os.getenv("REQUIRE_VERIFIED_EMAIL"), default=True),
         invitation_ttl_days=max(1, int(os.getenv("INVITATION_TTL_DAYS", "7"))),
         # MAX_UPLOAD_MB is clamped to 1..50 MB because files are processed synchronously in memory.
         max_upload_bytes=int(min(50.0, max(1.0, float(os.getenv("MAX_UPLOAD_MB", "10")))) * 1024 * 1024),

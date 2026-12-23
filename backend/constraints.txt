@@ -1,0 +1,2 @@
+# Only applies when optional embedding dependencies are installed.
+transformers>=5.27.1,<6

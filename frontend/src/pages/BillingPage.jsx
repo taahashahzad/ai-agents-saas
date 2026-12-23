@@ -135,7 +135,7 @@ export default function BillingPage() {
             })}
           </div>
           <p className="mt-5 text-sm text-slate-500">
-            {account.metering ? <>Replies and voice minutes reset on {new Date(account.resets_at).toLocaleDateString(undefined, { timeZone: 'UTC', dateStyle: 'long' })} at 00:00 UTC. Usage includes the agent playground.</> : 'Monthly metering is disabled.'}
+            {account.metering ? <>Replies and voice minutes reset on {new Date(account.resets_at).toLocaleDateString(undefined, { timeZone: 'UTC', dateStyle: 'long' })} at 00:00 UTC. Usage includes agent and knowledge base playgrounds.</> : 'Monthly metering is disabled.'}
           </p>
           {account.plan !== 'free' && <p className="mt-2 text-sm text-slate-600">
             Use the Polar portal to change plans or cancel. Review any prorated charge and effective date there, then refresh status when you return.

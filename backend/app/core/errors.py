@@ -136,5 +136,6 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):
         # Log the exception type and route only: no headers, tokens or bodies.
-        logger.error("Unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
+        route = getattr(request.scope.get("route"), "path", "<unknown>")
+        logger.error("Unhandled %s on %s %s", type(exc).__name__, request.method, route)
         return JSONResponse(status_code=500, content=_body("internal_error", "Internal server error."))
