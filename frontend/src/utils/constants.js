@@ -1,6 +1,7 @@
 export const BUSINESS_TYPES = [
   { value: 'restaurant', label: 'Restaurant' },
   { value: 'clinic', label: 'Clinic' },
+  { value: 'other', label: 'Other' },
 ];
 
 export const BUSINESS_TYPE_VALUES = BUSINESS_TYPES.map((t) => t.value);

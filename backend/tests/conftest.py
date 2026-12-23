@@ -14,6 +14,15 @@ from tests.fake_storage import FakeStorage
 
 ALLOWED_ORIGIN = "http://localhost:5173"
 
+
+@pytest.fixture(autouse=True)
+def isolated_billing_environment(monkeypatch):
+    """Keep local Polar credentials and plan settings out of the fake Firestore suite."""
+    monkeypatch.setenv("POLAR_MODE", "sandbox")
+    monkeypatch.delenv("POLAR_SANDBOX_TOKEN", raising=False)
+    monkeypatch.setenv("BILLING_ENFORCE_LIMITS", "false")
+    monkeypatch.setenv("BILLING_METER_USAGE", "true")
+
 # token string -> verified claims (what Firebase would return for a valid ID token)
 TOKENS = {
     "token-alice": {"uid": "alice-uid", "email": "alice@example.com", "name": "Alice A", "email_verified": True},

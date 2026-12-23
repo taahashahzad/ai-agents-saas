@@ -8,7 +8,7 @@ from app.core.errors import AppError, ConflictError, ServiceUnavailableError
 from app.schemas.public_widget import PublicWidgetSource
 from app.services import conversation_engine as engine
 from app.services import booking_changes, agent_intelligence, conversation_service, public_widget_service, widget_tools, widget_voice
-from app.services.agent_turn import direct_turn, generate_turn
+from app.services.agent_turn import direct_turn, knowledge_turn
 from app.services.rag_service import RagServiceError
 from app.services.observability import context as telemetry
 
@@ -33,6 +33,9 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
             conversation.get("channel"), conversation.get(binding_field)
         ) != (channel, session["deployment_id"]):
             raise ConflictError("This conversation is no longer active.")
+        knowledge_only = ctx.business.get("business_type") == "other"
+        if knowledge_only and (payload.choice_id or payload.confirmation_id):
+            raise ConflictError("This business only supports questions about its information.")
         if payload.voice_message_id:
             voice_ref, lease, replay = widget_voice.claim_chat(
                 db, session, payload.voice_message_id, payload.message,
@@ -47,7 +50,7 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
         sources, confirmation, options = [], None, []
         candidate = memory_update = None
         language = agent_intelligence.action_language(payload.message, conversation.get("reply_language"))
-        state = conversation.get("tool_state")
+        state = None if knowledge_only else conversation.get("tool_state")
         proposal = (state or {}).get("proposal")
         confirmation_id = payload.confirmation_id
         reply = " ".join(payload.message.casefold().strip().rstrip(".!؟۔").split())
@@ -59,7 +62,15 @@ def stream_turn(db, payload, ctx, session, agent, rag_factory, started, *, autho
             confirmation_id = proposal["id"]
         if confirmation_id and payload.voice_message_id:
             raise ConflictError("Use the confirmation button to submit this request.")
-        if confirms and payload.voice_message_id:
+        if knowledge_only:
+            rag = rag_factory()
+            if rag is None:
+                raise ServiceUnavailableError("The chatbot is temporarily unavailable.")
+            outcome = knowledge_turn(rag, ctx, agent, payload.message, conversation_service.history_for(ref),
+                                     agent_intelligence.load_memory(agent, conversation))
+            answer, sources = outcome.answer, outcome.sources
+            yield _event("delta", text=answer)
+        elif confirms and payload.voice_message_id:
             answer = "Please use the confirmation button to submit this request."
             confirmation = {"id": proposal["id"], "summary": proposal["summary"]}
         elif (channel == "whatsapp" and proposal and not confirmation_id and not proposal.get("change")

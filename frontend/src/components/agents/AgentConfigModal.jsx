@@ -201,7 +201,8 @@ export default function AgentConfigModal({ businessId, businessType, agent, onCl
               className="block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
             />
             <datalist id="agent-type-options">
-              {TYPE_SUGGESTIONS.map((type) => <option key={type} value={type} />)}
+              {TYPE_SUGGESTIONS.filter(type => businessType !== 'other' || !/^(Restaurant|Clinic) /.test(type))
+                .map(type => <option key={type} value={type} />)}
             </datalist>
           </div>
         </div>
@@ -276,6 +277,9 @@ export default function AgentConfigModal({ businessId, businessType, agent, onCl
             <Input id="agent-human-contact" label="Phone number for human assistance"
               type="tel" maxLength={30} value={values.intelligence.human_contact}
               onChange={(event) => setIntelligence('human_contact', event.target.value)} />
+            {businessType === 'other' && <p className="text-sm text-slate-600">
+              This agent answers questions from your knowledge base only. Business actions are unavailable for Other.
+            </p>}
             {toolsByBusiness[businessType] && <p className="text-xs text-slate-600">
               Customers must confirm each submission. Configure availability, fulfillment and approvals in Business Operations.
             </p>}

@@ -65,6 +65,11 @@ export default function BusinessForm({
         error={errors.type}
         disabled={submitting}
       />
+      {values.type === 'other' && (
+        <p role="status" className="text-sm text-slate-600">
+          Your agent answers questions using your knowledge base. It cannot place orders, make bookings or take other actions.
+        </p>
+      )}
       <Textarea
         id="description"
         name="description"

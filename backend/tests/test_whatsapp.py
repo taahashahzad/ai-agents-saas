@@ -131,6 +131,22 @@ def open_connection(client, provider, instance):
     assert hook(client, provider, instance, {"state": "open"}, event="connection.update").status_code == 204
 
 
+def test_other_whatsapp_uses_knowledge_only(client, make_business, evolution, fake_db, monkeypatch):
+    from app.services import billing
+
+    monkeypatch.setenv("BILLING_ENFORCE_LIMITS", "true")
+    billing.account(fake_db, "alice-uid").set({"plan": "starter"})
+    provider, rag = evolution
+    business = make_business(business_type="other")
+    agent = create_agent(client, business["id"]).json()
+    instance = connect(client, provider, business, agent)
+    open_connection(client, provider, instance)
+    assert hook(client, provider, instance, message()).status_code == 204
+    assert "5 PM" in provider.sent[-1][2]
+    assert rag.searched_businesses == [business["id"]]
+    assert not rag.requests
+
+
 def test_management_is_scoped_and_requires_agent_permission(client, make_business, fake_db, evolution):
     provider, _ = evolution
     alice = make_business()

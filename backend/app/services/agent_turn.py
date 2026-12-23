@@ -55,6 +55,25 @@ def direct_turn(agent, question, memory, state, business_type):
     return result
 
 
+def knowledge_turn(rag, ctx, agent, question, history, memory):
+    """Answer from scoped sources without running the action planner."""
+    history = intelligence.bounded_history(history)
+    sources = _retrieve(rag, ctx, agent, intelligence.retrieval_question(question, history))
+    if sources:
+        result = rag.generate_answer(
+            question, sources, history=history, temperature=agent.temperature,
+            max_output_tokens=_RESPONSE_TOKENS[agent.response_length],
+            system_prompt=_system_prompt(agent) + (
+                "\nThis chat is information-only. If asked to take an action, explain that you "
+                "cannot do it. Only describe steps supported by the sources. Never collect "
+                "details for a transaction or imply that a request has been submitted."
+            ),
+        )
+        if result.sufficient_context and intelligence.grounded_text(result.answer, sources):
+            return TurnOutcome(result.answer, sources)
+    return TurnOutcome(intelligence.evidence_fallback(question, agent, memory or {}))
+
+
 def _retrieve(rag, ctx, agent, question):
     allowed = (
         [(source.source_type, source.source_id) for source in agent.knowledge_sources]

@@ -9,7 +9,6 @@ from app.core.permissions import Permission
 from app.dependencies.business import require_permission
 from app.dependencies.db import get_db
 from app.schemas.booking import BookingSettings, ClinicSlotUpdate
-from app.schemas.business import BusinessType
 from app.schemas.website_deployment import (
     DeploymentStatus,
     WebsiteDeploymentCreate,
@@ -109,7 +108,7 @@ def update_doctor_schedule(
 
 @router.get("/operations/{category}/actions")
 def list_operations_actions(
-    category: BusinessType,
+    category: Literal["restaurant", "clinic"],
     ctx: BusinessContext = Depends(_MANAGE),
     db: Client = Depends(get_db),
 ):
@@ -164,7 +163,7 @@ def confirm_clinic_action(
 
 @router.delete("/operations/{category}/actions/{action_id}", status_code=204, response_class=Response)
 def delete_operation_action(
-    category: BusinessType,
+    category: Literal["restaurant", "clinic"],
     action_id: str,
     revision: int | None = None,
     ctx: BusinessContext = Depends(_MANAGE),

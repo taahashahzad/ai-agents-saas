@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 class BusinessType(str, Enum):
     restaurant = "restaurant"
     clinic = "clinic"
+    other = "other"
 
 
 SUPPORTED_BUSINESS_TYPES = frozenset(item.value for item in BusinessType)

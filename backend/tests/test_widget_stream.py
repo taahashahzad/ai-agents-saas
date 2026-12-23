@@ -105,6 +105,31 @@ def settings_for(client, business, **kwargs):
     return response.json()
 
 
+def test_other_business_uses_only_knowledge(client, make_business, fake_db, monkeypatch):
+    monkeypatch.setenv("BILLING_ENFORCE_LIMITS", "true")
+    business = make_business(business_type="other", name="Bookshop")
+    rag, deployment, session = setup(client, business)
+    client.app.dependency_overrides[get_rag_service] = lambda: rag
+    rag.choose("prepare_order", items=[])
+    base = f"/api/v1/businesses/{business['id']}"
+    preview = client.post(f"{base}/agents/{deployment['agent_id']}/chat",
+                          json={"message": "What are your hours?"}, headers=bearer("alice"))
+    assert preview.status_code == 200, preview.text
+    assert send(client, session["session_token"]).status_code == 200
+    result = stream(client, session, "What are your hours?")[-1]
+    assert result["type"] == "done" and result["sources"]
+    assert result["confirmation"] is None and not result["options"]
+    assert rag.searched_businesses == [business["id"]] * 3
+    assert not rag.requests
+    assert stream(client, session, "Confirm", confirmation_id="a" * 32)[-1]["type"] == "error"
+    assert stream(client, session, "Select", choice_id="b" * 32)[-1]["type"] == "error"
+    rag.retrieve_sources = lambda *args, **kwargs: []
+    result = stream(client, session, "Book an appointment for 5 pm")[-1]
+    assert result["type"] == "done" and result["answer"] and not result["sources"]
+    assert not result["confirmation"] and not rag.requests
+    assert not any("/website_actions/" in path for path in fake_db.docs)
+
+
 def test_stream_preserves_scope_and_public_branding(client, make_business):
     business = make_business(business_type="clinic")
     rag, deployment, session = setup(
